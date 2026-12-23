@@ -5,7 +5,12 @@ const MAKERSUITE_BASE =
 
 async function sha1Hex(input) {
   const data = new TextEncoder().encode(input);
-  const hash = await crypto.subtle.digest('SHA-1', data);
+  let subtle = globalThis.crypto?.subtle;
+  if (!subtle && typeof process !== 'undefined' && process.versions?.node) {
+    const mod = await import('node:crypto');
+    subtle = mod.webcrypto.subtle;
+  }
+  const hash = await subtle.digest('SHA-1', data);
   return Array.from(new Uint8Array(hash))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
