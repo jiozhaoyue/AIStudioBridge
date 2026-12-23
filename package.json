@@ -1,0 +1,16 @@
+{
+  "name": "aistudio-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-process browser-native AI Studio cross-tab relay (Tampermonkey userscript + MV3 extension) for PureLuker, PureTavern, and pure-frontend LLM clients.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "verify": "npm run build && npm test"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
