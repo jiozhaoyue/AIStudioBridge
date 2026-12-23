@@ -6,6 +6,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const srcDir = path.join(ROOT, 'src');
 const distDir = path.join(ROOT, 'dist');
 const distMv3 = path.join(distDir, 'mv3');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const REPO_SLUG = process.env.GITHUB_REPOSITORY || 'jiozhaoyue/AIStudioBridge';
+const USERSCRIPT_RAW_URL = `https://github.com/${REPO_SLUG}/releases/download/latest/AIStudioBridge.user.js`;
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distMv3, { recursive: true });
@@ -24,17 +27,21 @@ const clientSdkCode = stripModuleSyntax(fs.readFileSync(path.join(srcDir, 'clien
 // 1. Build single-file Tampermonkey userscript: dist/AIStudioBridge.user.js
 const userscriptHeader = `// ==UserScript==
 // @name         AIStudioBridge
-// @namespace    https://github.com/AIStudioBridge
-// @version      0.1.0
-// @description  Zero-process cross-tab AI Studio quota relay for PureLuker and PureTavern
+// @namespace    https://github.com/${REPO_SLUG}
+// @version      ${pkg.version}
+// @description  Zero-process cross-tab AI Studio quota relay for PureLuker and PureTavern (isomorphic with MV3 extension)
 // @match        https://aistudio.google.com/*
 // @match        https://*.github.io/*
 // @match        https://*.pages.dev/*
+// @match        https://*.vercel.app/*
+// @match        https://*.netlify.app/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
+// @downloadURL  ${USERSCRIPT_RAW_URL}
+// @updateURL    ${USERSCRIPT_RAW_URL}
 // @run-at       document-start
 // ==/UserScript==
 `;

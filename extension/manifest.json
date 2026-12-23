@@ -17,18 +17,26 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://aistudio.google.com/*"],
-      "js": ["content-aistudio.js"],
+      "matches": [
+        "https://aistudio.google.com/*"
+      ],
+      "js": [
+        "content-aistudio.js"
+      ],
       "run_at": "document_idle"
     },
     {
       "matches": [
         "https://*.github.io/*",
         "https://*.pages.dev/*",
+        "https://*.vercel.app/*",
+        "https://*.netlify.app/*",
         "http://localhost/*",
         "http://127.0.0.1/*"
       ],
-      "js": ["content-client.js"],
+      "js": [
+        "content-client.js"
+      ],
       "run_at": "document_start"
     }
   ],
