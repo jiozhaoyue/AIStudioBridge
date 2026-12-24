@@ -3,7 +3,6 @@ name: Release Userscript & MV3 Extension
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -26,19 +25,24 @@ jobs:
         run: |
           cd dist/mv3
           zip -rq ../AIStudioBridge-mv3.zip .
-      - name: Publish GitHub Release
+      - name: Replace single 0.0.1 prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG="${{ github.ref_name }}"
-          else
-            TAG="latest"
-          fi
+          TAG="0.0.1"
+          for old_tag in $(gh release list --json tagName --jq '.[].tagName' 2>/dev/null || true); do
+            if [ "$old_tag" != "$TAG" ]; then
+              gh release delete "$old_tag" --yes --cleanup-tag || true
+            fi
+          done
+          git tag -fa "$TAG" -m "AIStudioBridge $TAG"
+          git push origin "refs/tags/$TAG" --force
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip --clobber
+            gh release edit "$TAG" --prerelease --title "AIStudioBridge 0.0.1" --notes "Rolling single prerelease (version locked at 0.0.1) containing Tampermonkey userscript and MV3 extension."
           else
             gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip \
-              --title "AIStudioBridge ($TAG)" \
-              --notes "Automated TypeScript + Zod + esbuild release containing Tampermonkey userscript (AIStudioBridge.user.js) and MV3 browser extension (AIStudioBridge-mv3.zip)."
+              --prerelease \
+              --title "AIStudioBridge 0.0.1" \
+              --notes "Rolling single prerelease (version locked at 0.0.1) containing Tampermonkey userscript and MV3 extension."
           fi
