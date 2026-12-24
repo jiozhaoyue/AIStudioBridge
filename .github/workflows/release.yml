@@ -35,6 +35,8 @@ jobs:
               gh release delete "$old_tag" --yes --cleanup-tag || true
             fi
           done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -fa "$TAG" -m "AIStudioBridge $TAG"
           git push origin "refs/tags/$TAG" --force
           if gh release view "$TAG" >/dev/null 2>&1; then
