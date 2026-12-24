@@ -1,5 +1,5 @@
 import { UserscriptBus } from '../bus-userscript.js';
-import { AIStudioRpcEngine } from '../aistudio-rpc.js';
+import { AIStudioRpcEngine, installWaaProofCapture } from '../aistudio-rpc.js';
 import {
   attachIsolatedPageRelay,
   createMainWorldBridgeProxy,
@@ -33,6 +33,8 @@ if (typeof GM_registerMenuCommand === 'function') {
 }
 
 if (isAIStudio) {
+  const hostWin = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis) as unknown as Window & typeof globalThis;
+  installWaaProofCapture(hostWin);
   const rpc = new AIStudioRpcEngine();
   bus.startHost(rpc);
   const hostWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : (globalThis as Record<string, unknown>);
@@ -52,6 +54,17 @@ if (isAIStudio) {
           .ping(2000)
           .then((res) => reply({ type: MSG_TYPE.PONG, id: message.id, ready: res.ready, host: res.host }))
           .catch(() => reply({ type: MSG_TYPE.PONG, id: message.id, ready: false }));
+      } else if (message.type === MSG_TYPE.LIST_MODELS) {
+        client
+          .listModels(5000)
+          .then((models) => reply({ type: MSG_TYPE.DONE, id: message.id, data: models }))
+          .catch((err) =>
+            reply({
+              type: MSG_TYPE.ERROR,
+              id: message.id,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          );
       } else if (message.type === MSG_TYPE.ABORT) {
         abortMap.get(message.id)?.abort();
         abortMap.delete(message.id);

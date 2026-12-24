@@ -259,10 +259,70 @@ export function extractTextDeltasFromChunk(rawChunk: string): string[] {
   return deltas;
 }
 
+let cachedWaaProof: string | null = null;
+let cachedWaaProofAt = 0;
+const WAA_PROOF_TTL_MS = 10 * 60 * 1000;
+
+export function getCachedWaaProof(): string | null {
+  if (!cachedWaaProof) return null;
+  if (Date.now() - cachedWaaProofAt > WAA_PROOF_TTL_MS) {
+    cachedWaaProof = null;
+    return null;
+  }
+  return cachedWaaProof;
+}
+
+export function setCachedWaaProof(proof: string | null): void {
+  cachedWaaProof = proof && proof.length > 0 ? proof : null;
+  cachedWaaProofAt = cachedWaaProof ? Date.now() : 0;
+}
+
+export function extractWaaProofFromBody(body: unknown): string | null {
+  if (typeof body !== 'string' || !body.startsWith('[')) return null;
+  try {
+    const parsed = JSON.parse(body) as unknown[];
+    if (Array.isArray(parsed) && typeof parsed[4] === 'string' && parsed[4].length > 16) {
+      return parsed[4];
+    }
+  } catch {
+    // ignore non-JSON bodies
+  }
+  return null;
+}
+
+/**
+ * Passively observes AI Studio's own MakerSuiteService RPC calls on aistudio.google.com
+ * to cache the freshest WAA proof (root[4]) without altering page behavior.
+ */
+export function installWaaProofCapture(
+  targetWindow: Window & typeof globalThis = globalThis as Window & typeof globalThis,
+): () => void {
+  if (typeof targetWindow.fetch !== 'function') return () => undefined;
+  const origFetch = targetWindow.fetch;
+  const boundFetch = origFetch.bind(targetWindow);
+  const patchedFetch: typeof fetch = (input, init) => {
+    try {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('MakerSuiteService/')) {
+        const proof = extractWaaProofFromBody(init?.body);
+        if (proof) setCachedWaaProof(proof);
+      }
+    } catch {
+      // passive capture must never throw
+    }
+    return boundFetch(input, init);
+  };
+  targetWindow.fetch = patchedFetch;
+  return () => {
+    if (targetWindow.fetch === patchedFetch) targetWindow.fetch = origFetch;
+  };
+}
+
 export interface RpcEngineOptions {
   fetchImpl?: typeof fetch;
   getCookie?: () => string;
   getApiKey?: () => string | null;
+  getWaaProof?: () => string | null;
   origin?: string;
 }
 
@@ -275,6 +335,7 @@ export class AIStudioRpcEngine {
   private readonly fetchImpl: typeof fetch;
   private readonly getCookie: () => string;
   private readonly getApiKey: () => string | null;
+  private readonly getWaaProof: () => string | null;
   private readonly origin: string;
 
   constructor(options: RpcEngineOptions = {}) {
@@ -282,6 +343,7 @@ export class AIStudioRpcEngine {
     this.getCookie =
       options.getCookie ?? (() => (typeof document !== 'undefined' ? document.cookie : ''));
     this.getApiKey = options.getApiKey ?? extractApiKeyFromPage;
+    this.getWaaProof = options.getWaaProof ?? getCachedWaaProof;
     this.origin = options.origin ?? 'https://aistudio.google.com';
   }
 
@@ -301,7 +363,7 @@ export class AIStudioRpcEngine {
   async streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void> {
     const req = normalizeToGeminiRequest(payload);
     const rpcMethod = payload.stream ? 'StreamGenerateContent' : 'GenerateContent';
-    const wireBody = buildMakerSuiteGeneratePayload(req);
+    const wireBody = buildMakerSuiteGeneratePayload(req, { waaProof: this.getWaaProof() });
 
     const res = await this.fetchImpl(`${MAKERSUITE_BASE}/${rpcMethod}`, {
       method: 'POST',

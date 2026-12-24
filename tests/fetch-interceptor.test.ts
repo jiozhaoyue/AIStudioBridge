@@ -95,3 +95,77 @@ describe('AIStudioBridge standard OpenAI fetch interceptor & key generator', () 
     expect(allowed.status).toBe(200);
   });
 });
+
+import {
+  AIStudioRpcEngine,
+  extractWaaProofFromBody,
+  getCachedWaaProof,
+  installWaaProofCapture,
+  setCachedWaaProof,
+} from '../src/aistudio-rpc.js';
+
+describe('AIStudioBridge live ListModels & passive WAA proof capture', () => {
+  it('uses live bridge.listModels() for /v1/models and falls back on error', async () => {
+    const win = createFakeWindow(vi.fn() as unknown as typeof fetch);
+    const liveBridge: MainWorldBridgeApi = {
+      version: '0.0.1',
+      ping: async () => ({ ready: true }),
+      listModels: async () => ['gemini-3.0-pro-exp', 'gemini-2.5-pro'],
+      chatCompletions: vi.fn(async () => new Response('{}', { status: 200 })),
+    };
+    const uninstall = installOpenAIFetchInterceptor(liveBridge, win);
+    const res = await win.fetch(`${DEFAULT_BRIDGE_BASE_URL}/models`);
+    const body = (await res.json()) as { data: Array<{ id: string }> };
+    expect(body.data.map((m) => m.id)).toEqual(['gemini-3.0-pro-exp', 'gemini-2.5-pro']);
+    uninstall();
+
+    const failBridge: MainWorldBridgeApi = {
+      version: '0.0.1',
+      ping: async () => ({ ready: true }),
+      listModels: async () => {
+        throw new Error('tab closed');
+      },
+      chatCompletions: vi.fn(async () => new Response('{}', { status: 200 })),
+    };
+    const uninstall2 = installOpenAIFetchInterceptor(failBridge, win);
+    const fallbackRes = await win.fetch(`${DEFAULT_BRIDGE_BASE_URL}/models`);
+    const fallbackBody = (await fallbackRes.json()) as { data: Array<{ id: string }> };
+    expect(fallbackBody.data.some((m) => m.id === 'gemini-2.5-pro')).toBe(true);
+    uninstall2();
+  });
+
+  it('passively captures fresh WAA proof from AI Studio RPC fetch and injects root[4]', async () => {
+    setCachedWaaProof(null);
+    const sampleProof = 'WAA_FRESH_PROOF_TOKEN_0123456789ABCDEF';
+    const rawBody = JSON.stringify(['models/gemini-2.5-pro', [], [], [], sampleProof]);
+    expect(extractWaaProofFromBody(rawBody)).toBe(sampleProof);
+
+    const baseFetch = vi.fn(async () => new Response('[]', { status: 200 }));
+    const win = createFakeWindow(baseFetch as unknown as typeof fetch);
+    const uninstall = installWaaProofCapture(win);
+    await win.fetch(
+      'https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/StreamGenerateContent',
+      { method: 'POST', body: rawBody },
+    );
+    expect(getCachedWaaProof()).toBe(sampleProof);
+    uninstall();
+
+    let sentWire: unknown[] = [];
+    const mockRpcFetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sentWire = JSON.parse(String(init?.body || '[]')) as unknown[];
+      return new Response('[[null,"ok"]]', { status: 200 });
+    });
+    const engine = new AIStudioRpcEngine({
+      fetchImpl: mockRpcFetch as unknown as typeof fetch,
+      getCookie: () => '',
+      getApiKey: () => 'AIzaSyTestKey12345678901234567890123456',
+    });
+    const deltas: string[] = [];
+    await engine.streamGenerate(
+      { model: 'gemini-2.5-pro', stream: false, messages: [{ role: 'user', content: 'hi' }] },
+      { onDelta: (d) => deltas.push(d) },
+    );
+    expect(sentWire[4]).toBe(sampleProof);
+    setCachedWaaProof(null);
+  });
+});

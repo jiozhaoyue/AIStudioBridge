@@ -22,6 +22,7 @@ export interface PageBridgeEnvelope {
 export interface MainWorldBridgeApi {
   version: string;
   ping(timeoutMs?: number): Promise<{ ready: boolean; host?: string }>;
+  listModels?(timeoutMs?: number): Promise<string[]>;
   chatCompletions(
     payload: OpenAIChatRequest,
     options?: { signal?: AbortSignal },
@@ -77,6 +78,40 @@ export function createMainWorldBridgeProxy(
           },
         });
         postToBridge({ type: MSG_TYPE.PING, id });
+      });
+    },
+
+    listModels(timeoutMs = 3000): Promise<string[]> {
+      const id = createRequestId();
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          resolve([...DEFAULT_BRIDGE_MODELS]);
+        }, timeoutMs);
+        pending.set(id, {
+          onMessage(msg) {
+            if (msg.type === MSG_TYPE.DONE) {
+              clearTimeout(timer);
+              pending.delete(id);
+              const rawList = Array.isArray(msg.data) ? msg.data : [];
+              const ids = rawList
+                .map((item) =>
+                  typeof item === 'string'
+                    ? item
+                    : item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'
+                      ? (item as { id: string }).id
+                      : '',
+                )
+                .filter(Boolean);
+              resolve(ids.length ? ids : [...DEFAULT_BRIDGE_MODELS]);
+            } else if (msg.type === MSG_TYPE.ERROR) {
+              clearTimeout(timer);
+              pending.delete(id);
+              resolve([...DEFAULT_BRIDGE_MODELS]);
+            }
+          },
+        });
+        postToBridge({ type: MSG_TYPE.LIST_MODELS, id });
       });
     },
 
@@ -245,10 +280,19 @@ export function installOpenAIFetchInterceptor(
     }
 
     if (route === 'models') {
+      let modelIds: string[] = [...DEFAULT_BRIDGE_MODELS];
+      if (typeof bridge.listModels === 'function') {
+        try {
+          const live = await bridge.listModels(3000);
+          if (Array.isArray(live) && live.length > 0) modelIds = live;
+        } catch {
+          // fallback to DEFAULT_BRIDGE_MODELS
+        }
+      }
       return new Response(
         JSON.stringify({
           object: 'list',
-          data: DEFAULT_BRIDGE_MODELS.map((id) => ({
+          data: modelIds.map((id) => ({
             id,
             object: 'model',
             created: 0,

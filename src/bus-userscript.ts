@@ -24,12 +24,14 @@ export interface GMStorageAPI {
 
 export interface RpcHostLike {
   streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void>;
+  listModels?(): Promise<unknown>;
   countTokens?(payload: OpenAIChatRequest): Promise<unknown>;
   listDriveSessions?(): Promise<unknown>;
 }
 
 export interface BridgeClientAPI {
   ping(timeoutMs?: number): Promise<{ ready: boolean; host?: string }>;
+  listModels(timeoutMs?: number): Promise<unknown[]>;
   chatCompletions(payload: OpenAIChatRequest, options?: { signal?: AbortSignal }): Promise<Response>;
 }
 
@@ -71,6 +73,15 @@ export class UserscriptBus {
       if (msg.type === MSG_TYPE.COUNT_TOKENS && rpcEngine.countTokens) {
         try {
           const data = await rpcEngine.countTokens(msg.payload);
+          emit({ type: MSG_TYPE.DONE, id: msg.id, data });
+        } catch (err) {
+          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
+        }
+        return;
+      }
+      if (msg.type === MSG_TYPE.LIST_MODELS && rpcEngine.listModels) {
+        try {
+          const data = await rpcEngine.listModels();
           emit({ type: MSG_TYPE.DONE, id: msg.id, data });
         } catch (err) {
           emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
@@ -135,6 +146,30 @@ export class UserscriptBus {
             },
           });
           send({ type: MSG_TYPE.PING, id });
+        });
+      },
+
+      async listModels(timeoutMs = 5000) {
+        const id = createRequestId();
+        return new Promise<unknown[]>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error('ListModels timed out'));
+          }, timeoutMs);
+          pending.set(id, {
+            onMessage(msg) {
+              if (msg.type === MSG_TYPE.DONE) {
+                clearTimeout(timer);
+                pending.delete(id);
+                resolve(Array.isArray(msg.data) ? msg.data : []);
+              } else if (msg.type === MSG_TYPE.ERROR) {
+                clearTimeout(timer);
+                pending.delete(id);
+                reject(new Error(msg.error || 'ListModels failed'));
+              }
+            },
+          });
+          send({ type: MSG_TYPE.LIST_MODELS, id });
         });
       },
 
