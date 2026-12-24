@@ -1,5 +1,6 @@
 import { UserscriptBus } from '../bus-userscript.js';
-import { AIStudioRpcEngine, installWaaProofCapture } from '../aistudio-rpc.js';
+import { AIStudioRpcEngine, getCachedWaaProof, installWaaProofCapture } from '../aistudio-rpc.js';
+import { installAIStudioEnhancer, startTabKeepAlive } from '../keepalive.js';
 import {
   attachIsolatedPageRelay,
   createMainWorldBridgeProxy,
@@ -35,12 +36,15 @@ if (typeof GM_registerMenuCommand === 'function') {
 if (isAIStudio) {
   const hostWin = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : globalThis) as unknown as Window & typeof globalThis;
   installWaaProofCapture(hostWin);
+  const keepAlive = startTabKeepAlive();
+  const enhancer = installAIStudioEnhancer({ keepAlive, getWaaProof: getCachedWaaProof });
   const rpc = new AIStudioRpcEngine();
-  bus.startHost(rpc);
+  bus.startHost(rpc, { onRequestDone: () => enhancer.notifyRequestDone() });
   const hostWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : (globalThis as Record<string, unknown>);
   hostWindow.__AISTUDIO_BRIDGE_HOST__ = {
     active: true,
     version: '0.0.1',
+    getKeepAliveStatus: () => keepAlive.getStatus(),
   };
 } else {
   const client = bus.createClient();
@@ -94,10 +98,68 @@ if (isAIStudio) {
                 if (data === '[DONE]') continue;
                 try {
                   const parsed = JSON.parse(data) as {
-                    choices?: Array<{ delta?: { content?: string } }>;
+                    choices?: Array<{
+                      delta?: {
+                        content?: string;
+                        reasoning_content?: string;
+                        tool_calls?: Array<{
+                          index?: number;
+                          id?: string;
+                          function?: { name?: string; arguments?: string };
+                          extra_content?: { google?: { thought_signature?: string } };
+                        }>;
+                      };
+                      finish_reason?: string | null;
+                    }>;
+                    usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
                   };
-                  const delta = parsed.choices?.[0]?.delta?.content;
-                  if (delta) reply({ type: MSG_TYPE.CHUNK, id: message.id, delta });
+                  const choice = parsed.choices?.[0];
+                  const delta = choice?.delta;
+                  if (delta?.content || delta?.reasoning_content) {
+                    reply({
+                      type: MSG_TYPE.CHUNK,
+                      id: message.id,
+                      delta: delta.content || '',
+                      reasoning: delta.reasoning_content,
+                    });
+                  }
+                  if (Array.isArray(delta?.tool_calls)) {
+                    for (const tc of delta.tool_calls) {
+                      if (!tc.function?.name) continue;
+                      reply({
+                        type: MSG_TYPE.CHUNK,
+                        id: message.id,
+                        delta: '',
+                        toolCall: {
+                          index: tc.index,
+                          id: tc.id || `call_${message.id}`,
+                          name: tc.function.name,
+                          arguments: tc.function.arguments || '{}',
+                          thoughtSignature: tc.extra_content?.google?.thought_signature,
+                        },
+                      });
+                    }
+                  }
+                  if (parsed.usage) {
+                    reply({
+                      type: MSG_TYPE.CHUNK,
+                      id: message.id,
+                      delta: '',
+                      usage: {
+                        promptTokens: parsed.usage.prompt_tokens ?? 0,
+                        completionTokens: parsed.usage.completion_tokens ?? 0,
+                        totalTokens: parsed.usage.total_tokens ?? 0,
+                      },
+                    });
+                  }
+                  if (choice?.finish_reason) {
+                    reply({
+                      type: MSG_TYPE.CHUNK,
+                      id: message.id,
+                      delta: '',
+                      finishReason: choice.finish_reason,
+                    });
+                  }
                 } catch {
                   // ignore partial line
                 }
@@ -119,7 +181,7 @@ if (isAIStudio) {
     },
   });
 
-  // Install standard OpenAI fetch interceptor in MAIN world (zero host-specific globals required)
+  // Install OpenAI + Anthropic + Gemini fetch interceptor in MAIN world
   const pageWin =
     typeof unsafeWindow !== 'undefined'
       ? (unsafeWindow as unknown as Window & typeof globalThis & Record<string, unknown>)

@@ -8,6 +8,8 @@ import {
   formatOpenAISSEChunk,
   type BridgeMessage,
   type OpenAIChatRequest,
+  type ToolCallDelta,
+  type UsageInfo,
 } from './protocol.js';
 import type { StreamGenerateHooks } from './aistudio-rpc.js';
 
@@ -51,7 +53,7 @@ export class UserscriptBus {
     };
   }
 
-  startHost(rpcEngine: RpcHostLike): unknown {
+  startHost(rpcEngine: RpcHostLike, hooks?: { onRequestDone?: () => void }): unknown {
     const controllers = new Map<string, AbortController>();
     const emit = (msg: BridgeMessage) => {
       this.gm.setValue(RES_KEY, { ...msg, _nonce: Math.random() });
@@ -104,8 +106,20 @@ export class UserscriptBus {
           await rpcEngine.streamGenerate(msg.payload, {
             signal: ctrl.signal,
             onDelta: (delta) => emit({ type: MSG_TYPE.CHUNK, id: msg.id, delta }),
+            onEvent: (ev) => {
+              if (ev.kind === 'thought') {
+                emit({ type: MSG_TYPE.CHUNK, id: msg.id, delta: '', reasoning: ev.text });
+              } else if (ev.kind === 'tool_call') {
+                emit({ type: MSG_TYPE.CHUNK, id: msg.id, delta: '', toolCall: ev.toolCall });
+              } else if (ev.kind === 'usage') {
+                emit({ type: MSG_TYPE.CHUNK, id: msg.id, delta: '', usage: ev.usage });
+              } else if (ev.kind === 'finish') {
+                emit({ type: MSG_TYPE.CHUNK, id: msg.id, delta: '', finishReason: ev.reason });
+              }
+            },
           });
           emit({ type: MSG_TYPE.DONE, id: msg.id });
+          hooks?.onRequestDone?.();
         } catch (err) {
           emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
         } finally {
@@ -182,17 +196,49 @@ export class UserscriptBus {
 
         if (isStream) {
           const encoder = new TextEncoder();
+          let toolIndex = 0;
+          let lastFinish: string | null = null;
+          let lastUsage: UsageInfo | undefined;
           const stream = new ReadableStream<Uint8Array>({
             start(controller) {
               pending.set(id, {
                 onMessage(msg) {
                   if (msg.type === MSG_TYPE.CHUNK) {
-                    controller.enqueue(
-                      encoder.encode(formatOpenAISSEChunk({ id, model, deltaText: msg.delta })),
-                    );
+                    if (msg.usage) lastUsage = msg.usage;
+                    if (msg.finishReason) lastFinish = msg.finishReason;
+                    if (msg.toolCall) {
+                      controller.enqueue(
+                        encoder.encode(
+                          formatOpenAISSEChunk({
+                            id,
+                            model,
+                            toolCall: { ...msg.toolCall, index: msg.toolCall.index ?? toolIndex++ },
+                          }),
+                        ),
+                      );
+                    }
+                    if (msg.reasoning || msg.delta) {
+                      controller.enqueue(
+                        encoder.encode(
+                          formatOpenAISSEChunk({
+                            id,
+                            model,
+                            deltaText: msg.delta || undefined,
+                            reasoningText: msg.reasoning,
+                          }),
+                        ),
+                      );
+                    }
                   } else if (msg.type === MSG_TYPE.DONE) {
                     controller.enqueue(
-                      encoder.encode(formatOpenAISSEChunk({ id, model, finishReason: 'stop' })),
+                      encoder.encode(
+                        formatOpenAISSEChunk({
+                          id,
+                          model,
+                          finishReason: lastFinish ?? 'stop',
+                          usage: lastUsage,
+                        }),
+                      ),
                     );
                     controller.enqueue(encoder.encode('data: [DONE]\n\n'));
                     pending.delete(id);
@@ -219,17 +265,38 @@ export class UserscriptBus {
 
         return new Promise<Response>((resolve, reject) => {
           let fullText = '';
+          let reasoning = '';
+          const toolCalls: ToolCallDelta[] = [];
+          let usage: UsageInfo | undefined;
+          let finishReason: string | undefined;
           pending.set(id, {
             onMessage(msg) {
               if (msg.type === MSG_TYPE.CHUNK) {
-                fullText += msg.delta;
+                if (msg.delta) fullText += msg.delta;
+                if (msg.reasoning) reasoning += msg.reasoning;
+                if (msg.toolCall) toolCalls.push(msg.toolCall);
+                if (msg.usage) usage = msg.usage;
+                if (msg.finishReason) finishReason = msg.finishReason;
               } else if (msg.type === MSG_TYPE.DONE) {
                 pending.delete(id);
                 resolve(
-                  new Response(JSON.stringify(formatOpenAICompletion({ id, model, content: fullText })), {
-                    status: 200,
-                    headers: { 'Content-Type': 'application/json; charset=utf-8' },
-                  }),
+                  new Response(
+                    JSON.stringify(
+                      formatOpenAICompletion({
+                        id,
+                        model,
+                        content: fullText,
+                        reasoning: reasoning || undefined,
+                        toolCalls: toolCalls.length ? toolCalls : undefined,
+                        usage,
+                        finishReason,
+                      }),
+                    ),
+                    {
+                      status: 200,
+                      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                    },
+                  ),
                 );
               } else if (msg.type === MSG_TYPE.ERROR) {
                 pending.delete(id);

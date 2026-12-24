@@ -5,7 +5,8 @@
   "description": "Zero-process cross-tab relay bridging aistudio.google.com session quota to PureLuker without overlaying AI Studio.",
   "permissions": [
     "tabs",
-    "storage"
+    "storage",
+    "alarms"
   ],
   "host_permissions": [
     "https://aistudio.google.com/*",

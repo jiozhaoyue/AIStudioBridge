@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "verify": "npm run typecheck && npm run build && npm test"
+    "verify": "npm run typecheck && npm run build && npm test",
+    "sync-upstream": "node scripts/sync-upstream-mappings.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.278",

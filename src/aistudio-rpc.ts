@@ -1,10 +1,21 @@
 import {
   normalizeToGeminiRequest,
+  createRequestId,
   type GeminiPart,
   type NormalizedGeminiRequest,
   type OpenAIChatRequest,
   type OpenAIToolDef,
+  type ToolCallDelta,
+  type UsageInfo,
 } from './protocol.js';
+import {
+  CAPABILITY_CODE_MAP,
+  FINISH_REASON_BY_CODE,
+  GENERATION_CONFIG_SLOTS,
+  MAKERSUITE_ROOT_SLOTS,
+  PART_SLOTS,
+  TOOL_NAME_ALIASES,
+} from './upstream-mappings.generated.js';
 
 const MAKERSUITE_BASE =
   'https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService';
@@ -57,11 +68,16 @@ export function extractApiKeyFromPage(): string | null {
 
 function encodePart(part: GeminiPart): unknown[] {
   if ('inlineData' in part) {
-    // Part field 3 (index 2): inline data [mime, base64]
-    return [null, null, [part.inlineData.mimeType, part.inlineData.data]];
+    const arr: unknown[] = new Array(PART_SLOTS.inlineData + 1).fill(null);
+    arr[PART_SLOTS.inlineData] = [part.inlineData.mimeType, part.inlineData.data];
+    return arr;
   }
-  // Part field 2 (index 1): text
   return [null, part.text];
+}
+
+function matchToolAlias(rawType: string, canonical: string): boolean {
+  const list = TOOL_NAME_ALIASES[canonical] || [];
+  return list.some((alias) => rawType === alias || rawType.startsWith(`${alias}_`));
 }
 
 function encodeTools(tools: OpenAIToolDef[] | undefined, enableSearchSuffix: boolean): unknown[] | null {
@@ -75,23 +91,30 @@ function encodeTools(tools: OpenAIToolDef[] | undefined, enableSearchSuffix: boo
 
   for (const t of tools ?? []) {
     const type = String(t.type || '').toLowerCase();
-    if (type === 'function' || (!type && (t.function?.name || t.name))) {
-      const fn = t.function ?? { name: t.name || '', description: t.description, parameters: t.parameters };
+    if (
+      (!type && (t.function?.name || t.name)) ||
+      matchToolAlias(type, 'function')
+    ) {
+      const fn = t.function ?? {
+        name: t.name || '',
+        description: t.description,
+        parameters: t.parameters ?? t.input_schema,
+      };
       if (fn.name) fnDecls.push([fn.name, fn.description ?? null, fn.parameters ?? null]);
-    } else if (type === 'web_search' || type === 'web_search_preview' || type === 'googlesearch' || type === 'google_search') {
+    } else if (matchToolAlias(type, 'google_search')) {
       hasWebSearch = true;
-    } else if (type === 'image_search' || type === 'imagesearch') {
+    } else if (matchToolAlias(type, 'image_search')) {
       hasImageSearch = true;
-    } else if (type === 'code_interpreter' || type === 'codeexecution' || type === 'code_execution') {
+    } else if (matchToolAlias(type, 'code_execution')) {
       hasCodeExec = true;
-    } else if (type === 'url_context' || type === 'urlcontext') {
+    } else if (matchToolAlias(type, 'url_context')) {
       hasUrlContext = true;
-    } else if (type === 'google_maps' || type === 'googlemaps') {
+    } else if (matchToolAlias(type, 'google_maps')) {
       hasMaps = true;
     }
   }
 
-  // Verified MakerSuiteService Tool shapes from Mag1cFall/AIStudio2API docs/protocol.md §6
+  // Verified MakerSuiteService Tool shapes synced from Mag1cFall/AIStudio2API docs/protocol.md §6
   if (fnDecls.length) entries.push([null, fnDecls]);
   if (hasCodeExec) entries.push([[]]);
   if (hasWebSearch || hasImageSearch) {
@@ -106,18 +129,8 @@ function encodeTools(tools: OpenAIToolDef[] | undefined, enableSearchSuffix: boo
 }
 
 /**
- * Builds MakerSuiteService's verified sparse JSPB array payload aligned with
- * Mag1cFall/AIStudio2API (`docs/protocol.md` §4 & §6):
- *   Root indices:
- *     0  (field 1) : `models/<MODEL_ID>`
- *     1  (field 2) : contents
- *     2  (field 3) : safetySettings
- *     3  (field 4) : generationConfig
- *     4  (field 5) : fresh WAA proof (null when omitted)
- *     5  (field 6) : systemInstruction ([parts, 'user'])
- *     6  (field 7) : tools
- *     10 (field 11): fixed 1
- *     13 (field 14): toolConfig ([[null, null, timezone]])
+ * Builds MakerSuiteService's verified sparse JSPB array payload synced from
+ * Mag1cFall/AIStudio2API (`src/upstream-mappings.generated.ts`).
  */
 export function buildMakerSuiteGeneratePayload(
   req: NormalizedGeminiRequest,
@@ -133,18 +146,23 @@ export function buildMakerSuiteGeneratePayload(
 
   const gc = req.generationConfig;
   const generationConfig: unknown[] = new Array(19).fill(null);
-  if (gc.stopSequences?.length) generationConfig[1] = gc.stopSequences;
-  generationConfig[3] = gc.maxOutputTokens ?? null;
-  generationConfig[4] = gc.temperature ?? null;
-  generationConfig[5] = gc.topP ?? null;
-  if (gc.topK !== undefined) generationConfig[6] = gc.topK;
-  if (gc.responseMimeType) generationConfig[7] = gc.responseMimeType;
-  if (gc.responseSchema) generationConfig[8] = gc.responseSchema;
-  generationConfig[13] = 1;
+  if (gc.stopSequences?.length) generationConfig[GENERATION_CONFIG_SLOTS.stopSequences] = gc.stopSequences;
+  generationConfig[GENERATION_CONFIG_SLOTS.maxOutputTokens] = gc.maxOutputTokens ?? null;
+  generationConfig[GENERATION_CONFIG_SLOTS.temperature] = gc.temperature ?? null;
+  generationConfig[GENERATION_CONFIG_SLOTS.topP] = gc.topP ?? null;
+  if (gc.topK !== undefined) generationConfig[GENERATION_CONFIG_SLOTS.topK] = gc.topK;
+  if (gc.responseMimeType) generationConfig[GENERATION_CONFIG_SLOTS.responseMimeType] = gc.responseMimeType;
+  if (gc.responseSchema) generationConfig[GENERATION_CONFIG_SLOTS.responseSchema] = gc.responseSchema;
+  generationConfig[GENERATION_CONFIG_SLOTS.fixedOne] = 1;
   if (gc.thinkingLevel !== undefined || gc.thinkingBudget !== undefined) {
-    generationConfig[16] = [1, gc.thinkingBudget ?? null, null, gc.thinkingLevel ?? null];
+    generationConfig[GENERATION_CONFIG_SLOTS.thinkingConfig] = [
+      1,
+      gc.thinkingBudget ?? null,
+      null,
+      gc.thinkingLevel ?? null,
+    ];
   }
-  if (gc.seed !== undefined) generationConfig[18] = gc.seed;
+  if (gc.seed !== undefined) generationConfig[GENERATION_CONFIG_SLOTS.seed] = gc.seed;
   while (generationConfig.length > 14 && generationConfig[generationConfig.length - 1] === null) {
     generationConfig.pop();
   }
@@ -153,30 +171,26 @@ export function buildMakerSuiteGeneratePayload(
     ? [req.systemInstruction.parts.map((p) => [null, p.text]), 'user']
     : null;
   const tools = encodeTools(req.tools, req.enableSearchSuffix);
-  const tz = options.timezone || (() => {
-    try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    } catch {
-      return 'UTC';
-    }
-  })();
+  const tz =
+    options.timezone ||
+    (() => {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      } catch {
+        return 'UTC';
+      }
+    })();
 
-  const root: unknown[] = [
-    `models/${req.model}`,
-    contents,
-    safetySettings,
-    generationConfig,
-    options.waaProof ?? null,
-    systemInstruction,
-    tools,
-    null,
-    null,
-    null,
-    1,
-    null,
-    null,
-    [[null, null, tz]],
-  ];
+  const root: unknown[] = new Array(14).fill(null);
+  root[MAKERSUITE_ROOT_SLOTS.model] = `models/${req.model}`;
+  root[MAKERSUITE_ROOT_SLOTS.contents] = contents;
+  root[MAKERSUITE_ROOT_SLOTS.safetySettings] = safetySettings;
+  root[MAKERSUITE_ROOT_SLOTS.generationConfig] = generationConfig;
+  root[MAKERSUITE_ROOT_SLOTS.waaProof] = options.waaProof ?? null;
+  root[MAKERSUITE_ROOT_SLOTS.systemInstruction] = systemInstruction;
+  root[MAKERSUITE_ROOT_SLOTS.tools] = tools;
+  root[MAKERSUITE_ROOT_SLOTS.fixedOne] = 1;
+  root[MAKERSUITE_ROOT_SLOTS.toolConfig] = [[null, null, tz]];
   return root;
 }
 
@@ -188,10 +202,11 @@ export interface DiscoveredModel {
   defaultTemperature?: number;
   defaultTopP?: number;
   defaultTopK?: number;
+  capabilities?: string[];
 }
 
 /**
- * Parses MakerSuiteService `ListModels` response rows per Mag1cFall/AIStudio2API §4.
+ * Parses MakerSuiteService `ListModels` response rows synced with Mag1cFall/AIStudio2API §4.
  */
 export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
   const rows = Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : [];
@@ -200,6 +215,10 @@ export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
     if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
     const id = row[0].replace(/^models\//, '');
     if (!id) continue;
+    const capCodes = Array.isArray(row[64]) ? row[64] : [];
+    const capabilities = capCodes
+      .filter((c): c is number => typeof c === 'number')
+      .map((c) => CAPABILITY_CODE_MAP[c] || `capability_code_${c}`);
     models.push({
       id,
       displayName: typeof row[3] === 'string' ? row[3] : undefined,
@@ -208,27 +227,165 @@ export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
       defaultTemperature: typeof row[8] === 'number' ? row[8] : undefined,
       defaultTopP: typeof row[9] === 'number' ? row[9] : undefined,
       defaultTopK: typeof row[10] === 'number' ? row[10] : undefined,
+      capabilities: capabilities.length ? capabilities : undefined,
     });
   }
   return models;
 }
 
-function collectProtobufTextLeaves(node: unknown, out: string[]): void {
-  if (!Array.isArray(node)) return;
-  if (node.length >= 2 && node[0] === null && typeof node[1] === 'string' && node[1].length > 0) {
-    const candidate = node[1];
-    if (candidate !== 'model' && candidate !== 'user' && candidate !== 'STOP') {
-      out.push(candidate);
+/**
+ * Decodes Google protobuf Struct/Value JSPB arrays (Mag1cFall/AIStudio2API §6):
+ *   Struct: [[[key, Value], ...]]
+ *   Value oneof indices 0..5: null | number | string | bool | Struct | ListValue
+ */
+export function decodeJspbValue(val: unknown): unknown {
+  if (!Array.isArray(val)) return val ?? null;
+  if (val[0] !== null && val[0] !== undefined) return null;
+  if (typeof val[1] === 'number') return val[1];
+  if (typeof val[2] === 'string') return val[2];
+  if (typeof val[3] === 'boolean') return val[3];
+  if (Array.isArray(val[4])) return decodeJspbStruct(val[4]);
+  if (Array.isArray(val[5])) {
+    const items = Array.isArray(val[5][0]) ? val[5][0] : [];
+    return items.map((item) => decodeJspbValue(item));
+  }
+  return null;
+}
+
+export function decodeJspbStruct(structNode: unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!Array.isArray(structNode)) return out;
+  const entries = Array.isArray(structNode[0]) ? structNode[0] : [];
+  for (const entry of entries) {
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+    out[entry[0]] = decodeJspbValue(entry[1]);
+  }
+  return out;
+}
+
+export type StreamEvent =
+  | { kind: 'text'; text: string }
+  | { kind: 'thought'; text: string; signature?: string }
+  | { kind: 'tool_call'; toolCall: ToolCallDelta }
+  | { kind: 'usage'; usage: UsageInfo }
+  | { kind: 'finish'; reason: string };
+
+function isStructuredPart(node: unknown): node is unknown[] {
+  if (!Array.isArray(node)) return false;
+  if (node[0] !== null && node[0] !== undefined) return false;
+  return (
+    typeof node[PART_SLOTS.text] === 'string' ||
+    Array.isArray(node[PART_SLOTS.functionCall])
+  );
+}
+
+function extractEventsFromCandidateFrame(frame: unknown[], out: StreamEvent[]): boolean {
+  let matched = false;
+  const candidates = frame[0];
+  if (Array.isArray(candidates) && Array.isArray(candidates[0])) {
+    const cand = candidates[0] as unknown[];
+    const content = cand[0];
+    if (Array.isArray(content) && Array.isArray(content[0]) && content[1] === 'model') {
+      const parts = content[0] as unknown[];
+      for (const p of parts) {
+        if (!Array.isArray(p)) continue;
+        const isThought = Boolean(p[PART_SLOTS.thought]);
+        const signature =
+          typeof p[PART_SLOTS.thoughtSignature] === 'string'
+            ? (p[PART_SLOTS.thoughtSignature] as string)
+            : undefined;
+        const fnCall = p[PART_SLOTS.functionCall];
+        if (Array.isArray(fnCall) && typeof fnCall[0] === 'string' && fnCall[0]) {
+          const argsObj = Array.isArray(fnCall[1]) ? decodeJspbStruct(fnCall[1]) : {};
+          const callId =
+            typeof fnCall[2] === 'string' && fnCall[2]
+              ? fnCall[2]
+              : `call_${createRequestId()}`;
+          out.push({
+            kind: 'tool_call',
+            toolCall: {
+              id: callId,
+              name: fnCall[0],
+              arguments: JSON.stringify(argsObj),
+              thoughtSignature: signature,
+            },
+          });
+          matched = true;
+          continue;
+        }
+        const text = p[PART_SLOTS.text];
+        if (typeof text === 'string' && text.length > 0) {
+          if (isThought) {
+            out.push({ kind: 'thought', text, signature });
+          } else {
+            out.push({ kind: 'text', text });
+          }
+          matched = true;
+        }
+      }
     }
-    return;
+    if (typeof cand[1] === 'number' && FINISH_REASON_BY_CODE[cand[1]]) {
+      out.push({ kind: 'finish', reason: FINISH_REASON_BY_CODE[cand[1]].openai });
+      matched = true;
+    }
+  }
+  const usageArr = frame[2];
+  if (Array.isArray(usageArr) && typeof usageArr[0] === 'number') {
+    const promptTokens = usageArr[0] || 0;
+    const completionTokens = typeof usageArr[1] === 'number' ? usageArr[1] : 0;
+    const totalTokens =
+      typeof usageArr[2] === 'number' ? usageArr[2] : promptTokens + completionTokens;
+    out.push({ kind: 'usage', usage: { promptTokens, completionTokens, totalTokens } });
+    matched = true;
+  }
+  return matched;
+}
+
+function collectFallbackParts(node: unknown, out: StreamEvent[]): void {
+  if (!Array.isArray(node)) return;
+  if (isStructuredPart(node)) {
+    const isThought = Boolean(node[PART_SLOTS.thought]);
+    const signature =
+      typeof node[PART_SLOTS.thoughtSignature] === 'string'
+        ? (node[PART_SLOTS.thoughtSignature] as string)
+        : undefined;
+    const fnCall = node[PART_SLOTS.functionCall];
+    if (Array.isArray(fnCall) && typeof fnCall[0] === 'string' && fnCall[0]) {
+      const argsObj = Array.isArray(fnCall[1]) ? decodeJspbStruct(fnCall[1]) : {};
+      out.push({
+        kind: 'tool_call',
+        toolCall: {
+          id: typeof fnCall[2] === 'string' && fnCall[2] ? fnCall[2] : `call_${createRequestId()}`,
+          name: fnCall[0],
+          arguments: JSON.stringify(argsObj),
+          thoughtSignature: signature,
+        },
+      });
+      return;
+    }
+    const candidate = node[PART_SLOTS.text];
+    if (
+      typeof candidate === 'string' &&
+      candidate.length > 0 &&
+      candidate !== 'model' &&
+      candidate !== 'user' &&
+      candidate !== 'STOP'
+    ) {
+      out.push(isThought ? { kind: 'thought', text: candidate, signature } : { kind: 'text', text: candidate });
+      return;
+    }
   }
   for (const child of node) {
-    if (Array.isArray(child)) collectProtobufTextLeaves(child, out);
+    if (Array.isArray(child)) collectFallbackParts(child, out);
   }
 }
 
-export function extractTextDeltasFromChunk(rawChunk: string): string[] {
-  const deltas: string[] = [];
+/**
+ * Extracts structured stream events (text, reasoning/thought, tool_calls, usage, finishReason)
+ * from MakerSuiteService JSPB frames or standard Gemini JSON responses.
+ */
+export function extractStreamEventsFromChunk(rawChunk: string): StreamEvent[] {
+  const events: StreamEvent[] = [];
   for (const line of String(rawChunk || '').split(/\r?\n/)) {
     const trimmed = line.trim().replace(/^,+/, '').replace(/,+$/, '');
     if (!trimmed || trimmed === '[' || trimmed === ']') continue;
@@ -237,26 +394,67 @@ export function extractTextDeltasFromChunk(rawChunk: string): string[] {
     try {
       const parsed: unknown = JSON.parse(candidate);
       if (Array.isArray(parsed)) {
-        collectProtobufTextLeaves(parsed, deltas);
+        // Case 1: Root envelope [[frame, ...]]
+        let handled = false;
+        if (Array.isArray(parsed[0]) && parsed[0].every((f) => Array.isArray(f))) {
+          for (const frame of parsed[0] as unknown[][]) {
+            if (extractEventsFromCandidateFrame(frame, events)) handled = true;
+          }
+        }
+        // Case 2: Single frame
+        if (!handled && extractEventsFromCandidateFrame(parsed, events)) handled = true;
+        // Case 3: Nested sparse array fragment
+        if (!handled) collectFallbackParts(parsed, events);
       } else if (parsed && typeof parsed === 'object') {
         const obj = parsed as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                text?: string;
+                thought?: boolean;
+                thoughtSignature?: string;
+                functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
+              }>;
+            };
+          }>;
           text?: string;
         };
         const parts = obj.candidates?.[0]?.content?.parts;
         if (Array.isArray(parts)) {
           for (const p of parts) {
-            if (typeof p?.text === 'string' && p.text) deltas.push(p.text);
+            if (p?.functionCall?.name) {
+              events.push({
+                kind: 'tool_call',
+                toolCall: {
+                  id: p.functionCall.id || `call_${createRequestId()}`,
+                  name: p.functionCall.name,
+                  arguments: JSON.stringify(p.functionCall.args ?? {}),
+                  thoughtSignature: p.thoughtSignature,
+                },
+              });
+            } else if (typeof p?.text === 'string' && p.text) {
+              events.push(
+                p.thought
+                  ? { kind: 'thought', text: p.text, signature: p.thoughtSignature }
+                  : { kind: 'text', text: p.text },
+              );
+            }
           }
         } else if (typeof obj.text === 'string' && obj.text) {
-          deltas.push(obj.text);
+          events.push({ kind: 'text', text: obj.text });
         }
       }
     } catch {
       // Partial chunk ignored until complete JSON frame arrives
     }
   }
-  return deltas;
+  return events;
+}
+
+export function extractTextDeltasFromChunk(rawChunk: string): string[] {
+  return extractStreamEventsFromChunk(rawChunk)
+    .filter((ev): ev is { kind: 'text'; text: string } => ev.kind === 'text')
+    .map((ev) => ev.text);
 }
 
 let cachedWaaProof: string | null = null;
@@ -281,8 +479,9 @@ export function extractWaaProofFromBody(body: unknown): string | null {
   if (typeof body !== 'string' || !body.startsWith('[')) return null;
   try {
     const parsed = JSON.parse(body) as unknown[];
-    if (Array.isArray(parsed) && typeof parsed[4] === 'string' && parsed[4].length > 16) {
-      return parsed[4];
+    const slot = parsed[MAKERSUITE_ROOT_SLOTS.waaProof];
+    if (Array.isArray(parsed) && typeof slot === 'string' && slot.length > 16) {
+      return slot;
     }
   } catch {
     // ignore non-JSON bodies
@@ -291,30 +490,72 @@ export function extractWaaProofFromBody(body: unknown): string | null {
 }
 
 /**
- * Passively observes AI Studio's own MakerSuiteService RPC calls on aistudio.google.com
- * to cache the freshest WAA proof (root[4]) without altering page behavior.
+ * Passively observes BOTH `window.fetch` AND `XMLHttpRequest.prototype.send` on aistudio.google.com
+ * to capture the freshest WAA proof (`root[4]`) from AI Studio's own MakerSuiteService RPC calls.
  */
 export function installWaaProofCapture(
   targetWindow: Window & typeof globalThis = globalThis as Window & typeof globalThis,
 ): () => void {
-  if (typeof targetWindow.fetch !== 'function') return () => undefined;
-  const origFetch = targetWindow.fetch;
-  const boundFetch = origFetch.bind(targetWindow);
-  const patchedFetch: typeof fetch = (input, init) => {
-    try {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (url.includes('MakerSuiteService/')) {
-        const proof = extractWaaProofFromBody(init?.body);
-        if (proof) setCachedWaaProof(proof);
+  const cleanups: Array<() => void> = [];
+
+  if (typeof targetWindow.fetch === 'function') {
+    const origFetch = targetWindow.fetch;
+    const boundFetch = origFetch.bind(targetWindow);
+    const patchedFetch: typeof fetch = (input, init) => {
+      try {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('MakerSuiteService/')) {
+          const proof = extractWaaProofFromBody(init?.body);
+          if (proof) setCachedWaaProof(proof);
+        }
+      } catch {
+        // passive capture must never throw
       }
-    } catch {
-      // passive capture must never throw
-    }
-    return boundFetch(input, init);
-  };
-  targetWindow.fetch = patchedFetch;
+      return boundFetch(input, init);
+    };
+    targetWindow.fetch = patchedFetch;
+    cleanups.push(() => {
+      if (targetWindow.fetch === patchedFetch) targetWindow.fetch = origFetch;
+    });
+  }
+
+  const XHR = targetWindow.XMLHttpRequest;
+  if (typeof XHR === 'function' && XHR.prototype) {
+    const origOpen = XHR.prototype.open;
+    const origSend = XHR.prototype.send;
+    const urlMap = new WeakMap<XMLHttpRequest, string>();
+
+    XHR.prototype.open = function (
+      this: XMLHttpRequest,
+      method: string,
+      url: string | URL,
+      ...rest: unknown[]
+    ) {
+      urlMap.set(this, String(url));
+      return (origOpen as (...a: unknown[]) => void).call(this, method, url, ...rest);
+    };
+
+    XHR.prototype.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+      try {
+        const url = urlMap.get(this) || '';
+        if (url.includes('MakerSuiteService/')) {
+          const proof = extractWaaProofFromBody(body);
+          if (proof) setCachedWaaProof(proof);
+        }
+      } catch {
+        // passive capture must never throw
+      }
+      return origSend.call(this, body);
+    };
+
+    cleanups.push(() => {
+      XHR.prototype.open = origOpen;
+      XHR.prototype.send = origSend;
+    });
+  }
+
   return () => {
-    if (targetWindow.fetch === patchedFetch) targetWindow.fetch = origFetch;
+    for (const fn of cleanups) fn();
   };
 }
 
@@ -324,11 +565,13 @@ export interface RpcEngineOptions {
   getApiKey?: () => string | null;
   getWaaProof?: () => string | null;
   origin?: string;
+  maxRetries?: number;
 }
 
 export interface StreamGenerateHooks {
   signal?: AbortSignal;
   onDelta: (delta: string) => void;
+  onEvent?: (event: StreamEvent) => void;
 }
 
 export class AIStudioRpcEngine {
@@ -337,6 +580,7 @@ export class AIStudioRpcEngine {
   private readonly getApiKey: () => string | null;
   private readonly getWaaProof: () => string | null;
   private readonly origin: string;
+  private readonly maxRetries: number;
 
   constructor(options: RpcEngineOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? ((...args) => globalThis.fetch(...args));
@@ -345,6 +589,7 @@ export class AIStudioRpcEngine {
     this.getApiKey = options.getApiKey ?? extractApiKeyFromPage;
     this.getWaaProof = options.getWaaProof ?? getCachedWaaProof;
     this.origin = options.origin ?? 'https://aistudio.google.com';
+    this.maxRetries = options.maxRetries ?? 2;
   }
 
   private async headers(): Promise<Record<string, string>> {
@@ -360,27 +605,42 @@ export class AIStudioRpcEngine {
     return h;
   }
 
+  private emitEvents(rawChunk: string, hooks: StreamGenerateHooks): void {
+    for (const ev of extractStreamEventsFromChunk(rawChunk)) {
+      hooks.onEvent?.(ev);
+      if (ev.kind === 'text') hooks.onDelta(ev.text);
+    }
+  }
+
   async streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void> {
     const req = normalizeToGeminiRequest(payload);
     const rpcMethod = payload.stream ? 'StreamGenerateContent' : 'GenerateContent';
     const wireBody = buildMakerSuiteGeneratePayload(req, { waaProof: this.getWaaProof() });
 
-    const res = await this.fetchImpl(`${MAKERSUITE_BASE}/${rpcMethod}`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: await this.headers(),
-      body: JSON.stringify(wireBody),
-      signal: hooks.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`AI Studio RPC failed (${res.status}): ${errText.slice(0, 300)}`);
+    let res: Response | null = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      res = await this.fetchImpl(`${MAKERSUITE_BASE}/${rpcMethod}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: await this.headers(),
+        body: JSON.stringify(wireBody),
+        signal: hooks.signal,
+      });
+      if (res.ok) break;
+      const retryable = res.status === 429 || res.status === 503 || res.status === 502;
+      if (!retryable || attempt === this.maxRetries || hooks.signal?.aborted) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`AI Studio RPC failed (${res.status}): ${errText.slice(0, 300)}`);
+      }
+      const backoffMs = 400 * Math.pow(2, attempt) + Math.floor(Math.random() * 200);
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
+
+    if (!res) throw new Error('AI Studio RPC returned no response');
 
     if (!res.body) {
       const fullText = await res.text();
-      for (const delta of extractTextDeltasFromChunk(fullText)) hooks.onDelta(delta);
+      this.emitEvents(fullText, hooks);
       return;
     }
 
@@ -393,10 +653,10 @@ export class AIStudioRpcEngine {
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-      for (const delta of extractTextDeltasFromChunk(lines.join('\n'))) hooks.onDelta(delta);
+      this.emitEvents(lines.join('\n'), hooks);
     }
     if (buffer.trim()) {
-      for (const delta of extractTextDeltasFromChunk(buffer)) hooks.onDelta(delta);
+      this.emitEvents(buffer, hooks);
     }
   }
 
