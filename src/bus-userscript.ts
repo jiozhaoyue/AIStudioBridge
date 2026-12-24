@@ -1,6 +1,6 @@
 import {
-  BridgeMessageSchema,
-  OpenAIChatRequestSchema,
+  parseBridgeMessage,
+  parseOpenAIChatRequest,
   CHANNEL_NAME,
   MSG_TYPE,
   createRequestId,
@@ -56,9 +56,8 @@ export class UserscriptBus {
     };
 
     return this.gm.addValueChangeListener(REQ_KEY, async (_name, _oldVal, rawMsg) => {
-      const parsed = BridgeMessageSchema.safeParse(rawMsg);
-      if (!parsed.success) return;
-      const msg = parsed.data;
+      const msg = parseBridgeMessage(rawMsg);
+      if (!msg) return;
 
       if (msg.type === MSG_TYPE.PING) {
         emit({ type: MSG_TYPE.PONG, id: msg.id, ready: true, host: 'aistudio-userscript' });
@@ -109,9 +108,9 @@ export class UserscriptBus {
     const pending = new Map<string, { onMessage: (msg: BridgeMessage) => void }>();
 
     this.gm.addValueChangeListener(RES_KEY, (_name, _oldVal, rawMsg) => {
-      const parsed = BridgeMessageSchema.safeParse(rawMsg);
-      if (!parsed.success) return;
-      pending.get(parsed.data.id)?.onMessage(parsed.data);
+      const msg = parseBridgeMessage(rawMsg);
+      if (!msg) return;
+      pending.get(msg.id)?.onMessage(msg);
     });
 
     const send = (msg: BridgeMessage) => {
@@ -172,7 +171,7 @@ export class UserscriptBus {
               send({
                 type: MSG_TYPE.REQUEST,
                 id,
-                payload: OpenAIChatRequestSchema.parse({ ...payload, model, stream: true }),
+                payload: parseOpenAIChatRequest({ ...payload, model, stream: true }),
               });
             },
           });
@@ -206,7 +205,7 @@ export class UserscriptBus {
           send({
             type: MSG_TYPE.REQUEST,
             id,
-            payload: OpenAIChatRequestSchema.parse({ ...payload, model, stream: false }),
+            payload: parseOpenAIChatRequest({ ...payload, model, stream: false }),
           });
         });
       },

@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 export const PROTOCOL_VERSION = '1.0';
 export const CHANNEL_NAME = 'aistudio-bridge-v1';
 export const DEFAULT_BRIDGE_BASE_URL = 'https://aistudiobridge.invalid/v1';
@@ -28,58 +26,89 @@ export const MSG_TYPE = {
   LIST_DRIVE_SESSIONS: 'LIST_DRIVE_SESSIONS',
 } as const;
 
-export const ChatMessageSchema = z.object({
-  role: z.string().default('user'),
-  content: z.union([
-    z.string(),
-    z.array(
-      z.object({
-        type: z.string().optional(),
-        text: z.string().optional(),
-      }),
-    ),
-    z.unknown(),
-  ]),
-});
+export interface ChatMessage {
+  role?: string;
+  content?: unknown;
+}
 
-export const OpenAIChatRequestSchema = z.object({
-  model: z.string().default('gemini-2.5-pro'),
-  channel: z.enum(['playground', 'build']).default('playground'),
-  stream: z.boolean().default(false),
-  messages: z.array(ChatMessageSchema).default([]),
-  temperature: z.number().optional(),
-  top_p: z.number().optional(),
-  max_tokens: z.number().optional(),
-});
+export interface OpenAIChatRequest {
+  model?: string;
+  channel?: 'playground' | 'build';
+  stream?: boolean;
+  messages?: ChatMessage[];
+  temperature?: number;
+  top_p?: number;
+  max_tokens?: number;
+  [key: string]: unknown;
+}
 
-export type OpenAIChatRequest = z.input<typeof OpenAIChatRequestSchema>;
+export type BridgeMessage =
+  | { type: typeof MSG_TYPE.PING; id: string }
+  | { type: typeof MSG_TYPE.PONG; id: string; ready: boolean; host?: string }
+  | { type: typeof MSG_TYPE.REQUEST; id: string; payload: OpenAIChatRequest }
+  | { type: typeof MSG_TYPE.CHUNK; id: string; delta: string }
+  | { type: typeof MSG_TYPE.DONE; id: string; data?: unknown }
+  | { type: typeof MSG_TYPE.ERROR; id: string; error: string }
+  | { type: typeof MSG_TYPE.ABORT; id: string }
+  | { type: typeof MSG_TYPE.COUNT_TOKENS; id: string; payload: OpenAIChatRequest }
+  | { type: typeof MSG_TYPE.LIST_DRIVE_SESSIONS; id: string };
 
-export const BridgeMessageSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal(MSG_TYPE.PING), id: z.string() }),
-  z.object({
-    type: z.literal(MSG_TYPE.PONG),
-    id: z.string(),
-    ready: z.boolean(),
-    host: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal(MSG_TYPE.REQUEST),
-    id: z.string(),
-    payload: OpenAIChatRequestSchema.passthrough(),
-  }),
-  z.object({ type: z.literal(MSG_TYPE.CHUNK), id: z.string(), delta: z.string() }),
-  z.object({ type: z.literal(MSG_TYPE.DONE), id: z.string(), data: z.unknown().optional() }),
-  z.object({ type: z.literal(MSG_TYPE.ERROR), id: z.string(), error: z.string() }),
-  z.object({ type: z.literal(MSG_TYPE.ABORT), id: z.string() }),
-  z.object({
-    type: z.literal(MSG_TYPE.COUNT_TOKENS),
-    id: z.string(),
-    payload: OpenAIChatRequestSchema.passthrough(),
-  }),
-  z.object({ type: z.literal(MSG_TYPE.LIST_DRIVE_SESSIONS), id: z.string() }),
-]);
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
 
-export type BridgeMessage = z.infer<typeof BridgeMessageSchema>;
+export function parseOpenAIChatRequest(raw: unknown = {}): OpenAIChatRequest {
+  const obj = isRecord(raw) ? raw : {};
+  const messages = Array.isArray(obj.messages)
+    ? obj.messages
+        .filter((m): m is Record<string, unknown> => isRecord(m))
+        .map((m) => ({ ...m, role: typeof m.role === 'string' ? m.role : 'user', content: m.content ?? '' }))
+    : [];
+  return {
+    ...obj,
+    model: typeof obj.model === 'string' && obj.model ? obj.model : 'gemini-2.5-pro',
+    channel: obj.channel === 'build' ? 'build' : 'playground',
+    stream: Boolean(obj.stream),
+    messages,
+    temperature: typeof obj.temperature === 'number' ? obj.temperature : undefined,
+    top_p: typeof obj.top_p === 'number' ? obj.top_p : undefined,
+    max_tokens: typeof obj.max_tokens === 'number' ? obj.max_tokens : undefined,
+  };
+}
+
+export function parseBridgeMessage(raw: unknown): BridgeMessage | null {
+  if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.type !== 'string') return null;
+  switch (raw.type) {
+    case MSG_TYPE.PING:
+      return { type: MSG_TYPE.PING, id: raw.id };
+    case MSG_TYPE.PONG:
+      if (typeof raw.ready !== 'boolean') return null;
+      return {
+        type: MSG_TYPE.PONG,
+        id: raw.id,
+        ready: raw.ready,
+        host: typeof raw.host === 'string' ? raw.host : undefined,
+      };
+    case MSG_TYPE.REQUEST:
+      return { type: MSG_TYPE.REQUEST, id: raw.id, payload: parseOpenAIChatRequest(raw.payload) };
+    case MSG_TYPE.CHUNK:
+      if (typeof raw.delta !== 'string') return null;
+      return { type: MSG_TYPE.CHUNK, id: raw.id, delta: raw.delta };
+    case MSG_TYPE.DONE:
+      return { type: MSG_TYPE.DONE, id: raw.id, data: raw.data };
+    case MSG_TYPE.ERROR:
+      if (typeof raw.error !== 'string') return null;
+      return { type: MSG_TYPE.ERROR, id: raw.id, error: raw.error };
+    case MSG_TYPE.ABORT:
+      return { type: MSG_TYPE.ABORT, id: raw.id };
+    case MSG_TYPE.COUNT_TOKENS:
+      return { type: MSG_TYPE.COUNT_TOKENS, id: raw.id, payload: parseOpenAIChatRequest(raw.payload) };
+    case MSG_TYPE.LIST_DRIVE_SESSIONS:
+      return { type: MSG_TYPE.LIST_DRIVE_SESSIONS, id: raw.id };
+    default:
+      return null;
+  }
+}
 
 export interface NormalizedGeminiRequest {
   model: string;
@@ -99,11 +128,11 @@ export function createRequestId(): string {
 }
 
 export function normalizeToGeminiRequest(rawPayload: unknown = {}): NormalizedGeminiRequest {
-  const payload = OpenAIChatRequestSchema.parse(rawPayload ?? {});
+  const payload = parseOpenAIChatRequest(rawPayload);
   const systemParts: Array<{ text: string }> = [];
   const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
 
-  for (const msg of payload.messages) {
+  for (const msg of payload.messages ?? []) {
     const text =
       typeof msg.content === 'string'
         ? msg.content
@@ -128,9 +157,9 @@ export function normalizeToGeminiRequest(rawPayload: unknown = {}): NormalizedGe
   }
 
   return {
-    model: payload.model,
-    channel: payload.channel,
-    stream: payload.stream,
+    model: payload.model || 'gemini-2.5-pro',
+    channel: payload.channel || 'playground',
+    stream: Boolean(payload.stream),
     systemInstruction: systemParts.length ? { parts: systemParts } : undefined,
     contents,
     generationConfig: {

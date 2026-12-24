@@ -63,7 +63,7 @@ describe('AIStudioBridge cross-tab buses & esbuild outputs', () => {
     expect(sseText).toContain('data: [DONE]');
   });
 
-  it('routes Zod-validated messages between MV3 client and host ports', () => {
+  it('routes validated messages between MV3 client and host ports', () => {
     const hub = new MV3BridgeHub();
     const makePort = (name: string) => {
       const msgListeners: Array<(msg: unknown) => void> = [];

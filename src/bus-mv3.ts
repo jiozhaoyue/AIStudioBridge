@@ -1,4 +1,4 @@
-import { BridgeMessageSchema, MSG_TYPE, type BridgeMessage } from './protocol.js';
+import { parseBridgeMessage, MSG_TYPE, type BridgeMessage } from './protocol.js';
 
 export interface PortLike {
   name: string;
@@ -21,9 +21,8 @@ export class MV3BridgeHub {
       this.hostPorts.delete(port);
     });
     port.onMessage.addListener((rawMsg) => {
-      const parsed = BridgeMessageSchema.safeParse(rawMsg);
-      if (!parsed.success) return;
-      const msg = parsed.data;
+      const msg = parseBridgeMessage(rawMsg);
+      if (!msg) return;
       const clientPort = this.clientByRequestId.get(msg.id);
       if (!clientPort) return;
       clientPort.postMessage(msg);
@@ -35,9 +34,8 @@ export class MV3BridgeHub {
 
   registerClientPort(port: PortLike): void {
     port.onMessage.addListener((rawMsg) => {
-      const parsed = BridgeMessageSchema.safeParse(rawMsg);
-      if (!parsed.success) return;
-      const msg = parsed.data;
+      const msg = parseBridgeMessage(rawMsg);
+      if (!msg) return;
       const activeHost = this.hostPorts.values().next().value;
       if (!activeHost) {
         port.postMessage({

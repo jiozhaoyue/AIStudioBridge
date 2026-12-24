@@ -3,7 +3,7 @@ import { webcrypto } from 'node:crypto';
 if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 import { describe, it, expect } from 'vitest';
 import {
-  BridgeMessageSchema,
+  parseBridgeMessage,
   MSG_TYPE,
   normalizeToGeminiRequest,
   formatOpenAISSEChunk,
@@ -11,7 +11,7 @@ import {
 } from '../src/protocol.js';
 import { extractTextDeltasFromChunk, buildSapisidAuthHeader } from '../src/aistudio-rpc.js';
 
-describe('AIStudioBridge Zod protocol & RPC helpers', () => {
+describe('AIStudioBridge zero-dependency protocol & RPC helpers', () => {
   it('validates and normalizes OpenAI chat requests into Gemini contents', () => {
     const out = normalizeToGeminiRequest({
       model: 'gemini-2.5-pro',
@@ -31,9 +31,10 @@ describe('AIStudioBridge Zod protocol & RPC helpers', () => {
     expect(out.contents[2].parts[0].text).toBe('Next turn');
   });
 
-  it('rejects malformed bridge messages via Zod discriminatedUnion', () => {
-    expect(BridgeMessageSchema.safeParse({ type: 'UNKNOWN', id: '1' }).success).toBe(false);
-    expect(BridgeMessageSchema.safeParse({ type: MSG_TYPE.PING, id: 'p1' }).success).toBe(true);
+  it('rejects malformed bridge messages via zero-dependency type guard', () => {
+    expect(parseBridgeMessage({ type: 'UNKNOWN', id: '1' })).toBeNull();
+    expect(parseBridgeMessage({ type: MSG_TYPE.CHUNK, id: 'c1', delta: 123 })).toBeNull();
+    expect(parseBridgeMessage({ type: MSG_TYPE.PING, id: 'p1' })).toEqual({ type: MSG_TYPE.PING, id: 'p1' });
   });
 
   it('extracts text deltas from MakerSuite candidate streams', () => {

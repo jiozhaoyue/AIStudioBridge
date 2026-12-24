@@ -180,7 +180,7 @@ API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
     <section id="release">
       <h2>为什么必须 <code>dist</code> 与三轨版本策略</h2>
       <ul>
-        <li><strong>必须先构建</strong>：本仓源码为 TypeScript + Zod，<code>extension/manifest.json</code> 引用编译产物，因此克隆后需执行 <code>npm ci &amp;&amp; npm run build</code> 生成 <code>dist/mv3/</code> 与 <code>dist/AIStudioBridge.user.js</code>。</li>
+        <li><strong>必须先构建</strong>：本仓源码为纯 TypeScript（零运行时依赖），<code>extension/manifest.json</code> 引用编译产物，因此克隆后需执行 <code>npm ci &amp;&amp; npm run build</code> 生成 <code>dist/mv3/</code> 与 <code>dist/AIStudioBridge.user.js</code>。</li>
         <li><strong>三轨版本</strong>：正式版 <code>vX.Y.Z</code>（Stable Release）、预览版 <code>vX.Y.Z-{alpha,beta,rc}.N</code>（Prerelease）、开发版 <code>main</code>（仅跑 CI + 更新本 Docs 站，不打 Release、不提交 <code>dist/</code>）。</li>
       </ul>
     </section>

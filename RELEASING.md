@@ -1,6 +1,6 @@
 # AIStudioBridge 发版规则（RELEASING）
 
-本仓库坚持 **零 `dist/` 入库**；源码使用 TypeScript + Zod，使用前需经 `esbuild` 构建生成 `dist/AIStudioBridge.user.js` 与 `dist/mv3/`。
+本仓库坚持 **零 `dist/` 入库**；源码使用纯 TypeScript（零运行时依赖），使用前需经 `esbuild` 构建生成 `dist/AIStudioBridge.user.js` 与 `dist/mv3/`。
 
 ## 一、三轨版本策略
 

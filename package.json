@@ -3,15 +3,12 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Zero-process browser-native AI Studio cross-tab relay built with TypeScript, Zod, esbuild, and Vitest (isomorphic Tampermonkey + MV3).",
+  "description": "Zero-process, zero-runtime-dependency browser-native AI Studio cross-tab relay built with TypeScript, esbuild, and Vitest (isomorphic Tampermonkey + MV3).",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "verify": "npm run typecheck && npm run build && npm test"
-  },
-  "dependencies": {
-    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.278",

@@ -1,8 +1,8 @@
 import {
-  BridgeMessageSchema,
+  parseBridgeMessage,
+  parseOpenAIChatRequest,
   DEFAULT_BRIDGE_BASE_URL,
   DEFAULT_BRIDGE_MODELS,
-  OpenAIChatRequestSchema,
   MSG_TYPE,
   createRequestId,
   formatOpenAICompletion,
@@ -43,9 +43,9 @@ export function createMainWorldBridgeProxy(
     if (event.source !== targetWindow) return;
     const env = event.data as Partial<PageBridgeEnvelope> | null;
     if (!env || env.channel !== PAGE_BRIDGE_CHANNEL || env.direction !== 'bridge-to-page') return;
-    const parsed = BridgeMessageSchema.safeParse(env.message);
-    if (!parsed.success) return;
-    pending.get(parsed.data.id)?.onMessage(parsed.data);
+    const msg = parseBridgeMessage(env.message);
+    if (!msg) return;
+    pending.get(msg.id)?.onMessage(msg);
   });
 
   const postToBridge = (message: BridgeMessage): void => {
@@ -116,7 +116,7 @@ export function createMainWorldBridgeProxy(
                 }
               },
             });
-            postToBridge({ type: MSG_TYPE.REQUEST, id, payload: OpenAIChatRequestSchema.parse(payload) });
+            postToBridge({ type: MSG_TYPE.REQUEST, id, payload: parseOpenAIChatRequest(payload) });
           },
         });
         return Promise.resolve(
@@ -150,7 +150,7 @@ export function createMainWorldBridgeProxy(
             }
           },
         });
-        postToBridge({ type: MSG_TYPE.REQUEST, id, payload: OpenAIChatRequestSchema.parse(payload) });
+        postToBridge({ type: MSG_TYPE.REQUEST, id, payload: parseOpenAIChatRequest(payload) });
       });
     },
   };
@@ -181,9 +181,9 @@ export function attachIsolatedPageRelay(
     if (event.source !== targetWindow) return;
     const env = event.data as Partial<PageBridgeEnvelope> | null;
     if (!env || env.channel !== PAGE_BRIDGE_CHANNEL || env.direction !== 'page-to-bridge') return;
-    const parsed = BridgeMessageSchema.safeParse(env.message);
-    if (!parsed.success) return;
-    handlers.onFromPage(parsed.data, reply);
+    const msg = parseBridgeMessage(env.message);
+    if (!msg) return;
+    handlers.onFromPage(msg, reply);
   };
 
   targetWindow.addEventListener('message', listener);

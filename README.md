@@ -14,7 +14,7 @@
 
 1. **获取扩展（需构建产物 `dist/`）**：
    - 从 Releases 下载 `AIStudioBridge.user.js`（Tampermonkey / Violentmonkey）或 `AIStudioBridge-mv3.zip`（解压后在 `chrome://extensions` 加载已解压的扩展程序）。
-   - 或从源码构建（本仓为 TypeScript + Zod，**必须构建出 `dist/` 后才能加载**）：
+   - 或从源码构建（本仓为纯 TypeScript + 零运行时依赖，**必须构建出 `dist/` 后才能加载**）：
      ```bash
      npm ci
      npm run verify

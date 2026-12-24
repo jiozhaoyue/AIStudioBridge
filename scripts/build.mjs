@@ -43,6 +43,7 @@ await Promise.all([
     bundle: true,
     format: 'iife',
     target: 'es2022',
+    minify: true,
     banner: { js: userscriptBanner },
     outfile: path.join(distDir, 'AIStudioBridge.user.js'),
   }),
@@ -51,6 +52,7 @@ await Promise.all([
     bundle: true,
     format: 'esm',
     target: 'es2022',
+    minify: true,
     outfile: path.join(distMv3, 'background.js'),
   }),
   esbuild.build({
@@ -58,6 +60,7 @@ await Promise.all([
     bundle: true,
     format: 'iife',
     target: 'es2022',
+    minify: true,
     outfile: path.join(distMv3, 'content-aistudio.js'),
   }),
   esbuild.build({
@@ -65,6 +68,7 @@ await Promise.all([
     bundle: true,
     format: 'iife',
     target: 'es2022',
+    minify: true,
     outfile: path.join(distMv3, 'page-proxy.js'),
   }),
   esbuild.build({
@@ -72,6 +76,7 @@ await Promise.all([
     bundle: true,
     format: 'iife',
     target: 'es2022',
+    minify: true,
     outfile: path.join(distMv3, 'content-client.js'),
   }),
 ]);

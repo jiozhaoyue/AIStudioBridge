@@ -1,4 +1,4 @@
-import { BridgeMessageSchema, MSG_TYPE } from '../protocol.js';
+import { parseBridgeMessage, MSG_TYPE } from '../protocol.js';
 import { AIStudioRpcEngine } from '../aistudio-rpc.js';
 
 const rpc = new AIStudioRpcEngine();
@@ -6,9 +6,8 @@ const port = chrome.runtime.connect({ name: 'aistudio-host' });
 const controllers = new Map<string, AbortController>();
 
 port.onMessage.addListener(async (rawMsg: unknown) => {
-  const parsed = BridgeMessageSchema.safeParse(rawMsg);
-  if (!parsed.success) return;
-  const msg = parsed.data;
+  const msg = parseBridgeMessage(rawMsg);
+  if (!msg) return;
 
   if (msg.type === MSG_TYPE.PING) {
     port.postMessage({ type: MSG_TYPE.PONG, id: msg.id, ready: true, host: 'aistudio-mv3' });

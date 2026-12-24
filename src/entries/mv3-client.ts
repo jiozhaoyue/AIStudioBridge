@@ -1,5 +1,5 @@
 import { attachIsolatedPageRelay } from '../page-bridge-channel.js';
-import { BridgeMessageSchema, MSG_TYPE, type BridgeMessage } from '../protocol.js';
+import { parseBridgeMessage, MSG_TYPE, type BridgeMessage } from '../protocol.js';
 
 let port: chrome.runtime.Port | null = null;
 const replyMap = new Map<string, (msg: BridgeMessage) => void>();
@@ -8,9 +8,8 @@ function ensurePort(): chrome.runtime.Port {
   if (port) return port;
   const connected = chrome.runtime.connect({ name: 'aistudio-client' });
   connected.onMessage.addListener((rawMsg: unknown) => {
-    const parsed = BridgeMessageSchema.safeParse(rawMsg);
-    if (!parsed.success) return;
-    const msg = parsed.data;
+    const msg = parseBridgeMessage(rawMsg);
+    if (!msg) return;
     const reply = replyMap.get(msg.id);
     if (!reply) return;
     reply(msg);
