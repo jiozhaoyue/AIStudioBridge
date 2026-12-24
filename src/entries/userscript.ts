@@ -1,6 +1,10 @@
 import { UserscriptBus } from '../bus-userscript.js';
 import { AIStudioRpcEngine } from '../aistudio-rpc.js';
-import { attachIsolatedPageRelay, createMainWorldBridgeProxy } from '../page-bridge-channel.js';
+import {
+  attachIsolatedPageRelay,
+  createMainWorldBridgeProxy,
+  installOpenAIFetchInterceptor,
+} from '../page-bridge-channel.js';
 import { MSG_TYPE } from '../protocol.js';
 
 declare const unsafeWindow: (Window & Record<string, unknown>) | undefined;
@@ -102,10 +106,12 @@ if (isAIStudio) {
     },
   });
 
-  // Expose MAIN-world proxy on unsafeWindow (or globalThis) so PureLuker sees window.__AISTUDIO_BRIDGE__
+  // Install standard OpenAI fetch interceptor in MAIN world (zero host-specific globals required)
   const pageWin =
     typeof unsafeWindow !== 'undefined'
-      ? unsafeWindow
-      : (globalThis as unknown as Window & Record<string, unknown>);
-  pageWin.__AISTUDIO_BRIDGE__ = createMainWorldBridgeProxy(pageWin, '0.0.1');
+      ? (unsafeWindow as unknown as Window & typeof globalThis & Record<string, unknown>)
+      : (globalThis as unknown as Window & typeof globalThis & Record<string, unknown>);
+  const bridge = createMainWorldBridgeProxy(pageWin, '0.0.1');
+  installOpenAIFetchInterceptor(bridge, pageWin);
+  pageWin.__AISTUDIO_BRIDGE__ = bridge;
 }

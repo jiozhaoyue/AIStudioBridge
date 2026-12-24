@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import './generate-docs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(ROOT, 'dist');
 const distMv3 = path.join(distDir, 'mv3');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const REPO_SLUG = process.env.GITHUB_REPOSITORY || 'jiozhaoyue/AIStudioBridge';
-const USERSCRIPT_RAW_URL = `https://github.com/${REPO_SLUG}/releases/download/latest/AIStudioBridge.user.js`;
+const USERSCRIPT_RAW_URL = `https://github.com/${REPO_SLUG}/releases/latest/download/AIStudioBridge.user.js`;
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distMv3, { recursive: true });

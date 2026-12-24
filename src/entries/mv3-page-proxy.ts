@@ -1,4 +1,6 @@
-import { createMainWorldBridgeProxy } from '../page-bridge-channel.js';
+import { createMainWorldBridgeProxy, installOpenAIFetchInterceptor } from '../page-bridge-channel.js';
 
-const target = globalThis as unknown as Window & Record<string, unknown>;
-target.__AISTUDIO_BRIDGE__ = createMainWorldBridgeProxy(target, '0.0.1');
+const target = globalThis as unknown as Window & typeof globalThis & Record<string, unknown>;
+const bridge = createMainWorldBridgeProxy(target, '0.0.1');
+installOpenAIFetchInterceptor(bridge, target);
+target.__AISTUDIO_BRIDGE__ = bridge;

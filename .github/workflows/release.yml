@@ -1,9 +1,15 @@
-name: Release Userscript & MV3 Extension
+name: Release (Stable & Prerelease)
 
 on:
   push:
-    branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0 or v0.1.0-rc.1)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -15,36 +21,58 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
-      - name: Install dependencies
-        run: npm ci
-      - name: Typecheck, build, and run Vitest
-        run: npm run verify
+      - name: Validate SemVer tag & version parity
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          TAG="$INPUT_TAG"
+          VER="${TAG#v}"
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid SemVer tag: $TAG" >&2
+            exit 1
+          fi
+          PKG_VER="$(node -p "require('./package.json').version")"
+          MAN_VER="$(node -p "require('./extension/manifest.json').version")"
+          if [ "$VER" != "$PKG_VER" ] || [ "$VER" != "$MAN_VER" ]; then
+            echo "Version mismatch: tag=$VER package.json=$PKG_VER manifest.json=$MAN_VER" >&2
+            exit 1
+          fi
+          PRE="false"
+          if [[ "$VER" == *-* ]]; then PRE="true"; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+      - run: npm ci
+      - run: npm run verify
       - name: Package MV3 extension zip
         run: |
           cd dist/mv3
           zip -rq ../AIStudioBridge-mv3.zip .
-      - name: Replace single 0.0.1 prerelease
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PRE: ${{ steps.meta.outputs.prerelease }}
         run: |
-          TAG="0.0.1"
-          for old_tag in $(gh release list --json tagName --jq '.[].tagName' 2>/dev/null || true); do
-            if [ "$old_tag" != "$TAG" ]; then
-              gh release delete "$old_tag" --yes --cleanup-tag || true
-            fi
-          done
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -fa "$TAG" -m "AIStudioBridge $TAG"
-          git push origin "refs/tags/$TAG" --force
+          NOTES=$(cat <<EOF
+          ## AIStudioBridge ${TAG}
+
+          > **重要提醒（PureLuker / PureTavern）**
+          > 配合 **PureLuker** 或 **PureTavern** 使用时，**必须运行在纯前端 + 真实浏览器中**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
+          > **桌面版（Tauri / Electron）与 Android APK 的 WebView 无法加载浏览器扩展，ASB 对桌面版和 APK 无效。**
+
+          ### 安装产物
+          - **Tampermonkey / Violentmonkey**：\`AIStudioBridge.user.js\`
+          - **Chrome / Edge MV3 扩展**：\`AIStudioBridge-mv3.zip\`（解压后在开发者模式加载）
+          EOF
+          )
+          FLAGS=""
+          if [ "$PRE" = "true" ]; then FLAGS="--prerelease"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip --clobber
-            gh release edit "$TAG" --prerelease --title "AIStudioBridge 0.0.1" --notes "Rolling single prerelease (version locked at 0.0.1) containing Tampermonkey userscript and MV3 extension."
+            gh release edit "$TAG" $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
           else
-            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip \
-              --prerelease \
-              --title "AIStudioBridge 0.0.1" \
-              --notes "Rolling single prerelease (version locked at 0.0.1) containing Tampermonkey userscript and MV3 extension."
+            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
           fi

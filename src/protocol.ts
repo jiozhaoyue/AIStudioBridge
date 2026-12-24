@@ -2,6 +2,19 @@ import { z } from 'zod';
 
 export const PROTOCOL_VERSION = '1.0';
 export const CHANNEL_NAME = 'aistudio-bridge-v1';
+export const DEFAULT_BRIDGE_BASE_URL = 'https://aistudiobridge.invalid/v1';
+export const DEFAULT_BRIDGE_MODELS = [
+  'gemini-2.5-pro',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+] as const;
+
+export function generateBridgeKey(bytes = 32): string {
+  const buf = new Uint8Array(bytes);
+  globalThis.crypto.getRandomValues(buf);
+  return `asb_${Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
 
 export const MSG_TYPE = {
   PING: 'PING',

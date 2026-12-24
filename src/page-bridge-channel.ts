@@ -1,5 +1,7 @@
 import {
   BridgeMessageSchema,
+  DEFAULT_BRIDGE_BASE_URL,
+  DEFAULT_BRIDGE_MODELS,
   OpenAIChatRequestSchema,
   MSG_TYPE,
   createRequestId,
@@ -186,4 +188,102 @@ export function attachIsolatedPageRelay(
 
   targetWindow.addEventListener('message', listener);
   return () => targetWindow.removeEventListener('message', listener);
+}
+
+export interface FetchInterceptorOptions {
+  baseUrls?: string[];
+  requiredKey?: string;
+}
+
+/**
+ * Intercepts standard OpenAI-compatible HTTP calls (`/v1/chat/completions`, `/v1/models`)
+ * at `document_start` in the page's MAIN world so pure-frontend clients such as PureLuker,
+ * PureTavern, or any static OpenAI web app work with zero proprietary globals.
+ */
+export function installOpenAIFetchInterceptor(
+  bridge: MainWorldBridgeApi,
+  targetWindow: Window & typeof globalThis = globalThis as Window & typeof globalThis,
+  options: FetchInterceptorOptions = {},
+): () => void {
+  const origFetch = targetWindow.fetch;
+  const nativeFetch = origFetch.bind(targetWindow);
+  const baseUrls = (options.baseUrls?.length
+    ? options.baseUrls
+    : [DEFAULT_BRIDGE_BASE_URL, 'https://bridge.local/v1']
+  ).map((u) => u.replace(/\/+$/, ''));
+  const requiredKey = options.requiredKey?.trim() || '';
+
+  const matchRoute = (rawUrl: string): 'chat' | 'models' | null => {
+    let resolved: string;
+    try {
+      resolved = new URL(rawUrl, targetWindow.location?.href || 'https://aistudiobridge.invalid/').href;
+    } catch {
+      return null;
+    }
+    const clean = resolved.split('?')[0].split('#')[0];
+    for (const base of baseUrls) {
+      if (clean === `${base}/chat/completions`) return 'chat';
+      if (clean === `${base}/models`) return 'models';
+    }
+    return null;
+  };
+
+  const patchedFetch: typeof fetch = async (input, init) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const route = matchRoute(rawUrl);
+    if (!route) return nativeFetch(input, init);
+
+    if (requiredKey) {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      const auth = headers.get('authorization') || '';
+      if (auth !== `Bearer ${requiredKey}`) {
+        return new Response(
+          JSON.stringify({ error: { message: 'AIStudioBridge: Invalid bearer token.', code: 'unauthorized' } }),
+          { status: 401, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+        );
+      }
+    }
+
+    if (route === 'models') {
+      return new Response(
+        JSON.stringify({
+          object: 'list',
+          data: DEFAULT_BRIDGE_MODELS.map((id) => ({
+            id,
+            object: 'model',
+            created: 0,
+            owned_by: 'google-aistudio-bridge',
+          })),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+      );
+    }
+
+    const rawBody =
+      typeof init?.body === 'string'
+        ? init.body
+        : input instanceof Request
+          ? await input.clone().text()
+          : '';
+    let payload: OpenAIChatRequest;
+    try {
+      payload = JSON.parse(rawBody || '{}') as OpenAIChatRequest;
+    } catch {
+      return new Response(
+        JSON.stringify({ error: { message: 'Invalid JSON request body.', code: 'bad_request' } }),
+        { status: 400, headers: { 'Content-Type': 'application/json; charset=utf-8' } },
+      );
+    }
+
+    return bridge.chatCompletions(payload, {
+      signal: init?.signal ?? (input instanceof Request ? input.signal : undefined),
+    });
+  };
+
+  targetWindow.fetch = patchedFetch;
+  return () => {
+    if (targetWindow.fetch === patchedFetch) {
+      targetWindow.fetch = origFetch;
+    }
+  };
 }
