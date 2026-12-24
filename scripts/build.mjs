@@ -17,7 +17,7 @@ const userscriptBanner = `// ==UserScript==
 // @name         AIStudioBridge
 // @namespace    https://github.com/${REPO_SLUG}
 // @version      ${pkg.version}
-// @description  Zero-process cross-tab AI Studio quota relay (TypeScript + Zod + esbuild isomorphic build)
+// @description  Zero-process cross-tab AI Studio quota relay for PureLuker (no iframe overlay)
 // @match        https://aistudio.google.com/*
 // @match        https://*.github.io/*
 // @match        https://*.pages.dev/*
@@ -25,9 +25,12 @@ const userscriptBanner = `// ==UserScript==
 // @match        https://*.netlify.app/*
 // @match        http://localhost/*
 // @match        http://127.0.0.1/*
+// @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_addValueChangeListener
+// @grant        GM_registerMenuCommand
+// @grant        GM_openInTab
 // @downloadURL  ${USERSCRIPT_RAW_URL}
 // @updateURL    ${USERSCRIPT_RAW_URL}
 // @run-at       document-start
@@ -57,6 +60,13 @@ await Promise.all([
     outfile: path.join(distMv3, 'content-aistudio.js'),
   }),
   esbuild.build({
+    entryPoints: [path.join(ROOT, 'src', 'entries', 'mv3-page-proxy.ts')],
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+    outfile: path.join(distMv3, 'page-proxy.js'),
+  }),
+  esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'entries', 'mv3-client.ts')],
     bundle: true,
     format: 'iife',
@@ -67,6 +77,6 @@ await Promise.all([
 
 fs.copyFileSync(path.join(ROOT, 'extension', 'manifest.json'), path.join(distMv3, 'manifest.json'));
 
-console.log('[build] AIStudioBridge TypeScript + Zod + esbuild build succeeded:');
+console.log('[build] AIStudioBridge v' + pkg.version + ' build succeeded:');
 console.log(`  - Tampermonkey Userscript: ${path.join(distDir, 'AIStudioBridge.user.js')}`);
 console.log(`  - MV3 Extension:           ${distMv3}`);

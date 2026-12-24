@@ -1,3 +1,4 @@
+import { buildMakerSuiteGeneratePayload } from '../src/aistudio-rpc.js';
 import { webcrypto } from 'node:crypto';
 if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
 import { describe, it, expect } from 'vitest';
@@ -56,5 +57,23 @@ describe('AIStudioBridge Zod protocol & RPC helpers', () => {
   it('computes SAPISIDHASH authorization header from cookie', async () => {
     const header = await buildSapisidAuthHeader('FOO=1; SAPISID=abc123def; BAR=2');
     expect(header).toMatch(/^SAPISIDHASH \d+_[0-9a-f]{40}$/);
+  });
+
+  it('encodes MakerSuite positional protobuf-JSON payload and parses protobuf array deltas', () => {
+    const req = normalizeToGeminiRequest({
+      model: 'gemini-2.5-pro',
+      messages: [
+        { role: 'system', content: 'Be brief.' },
+        { role: 'user', content: 'Hi' },
+      ],
+      temperature: 0.7,
+    });
+    const wire = buildMakerSuiteGeneratePayload(req);
+    expect(wire[0]).toBe('models/gemini-2.5-pro');
+    expect(Array.isArray(wire[1])).toBe(true);
+    expect(wire[4]).toEqual([[[null, 'Be brief.']], 'system']);
+
+    const protoChunk = JSON.stringify([[[[[null, 'Hello '], [null, 'world!']], 'model']]]);
+    expect(extractTextDeltasFromChunk(protoChunk)).toEqual(['Hello ', 'world!']);
   });
 });
