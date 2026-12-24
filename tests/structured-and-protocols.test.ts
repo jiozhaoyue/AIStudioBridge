@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AIStudioRpcEngine,
+  acquireWaaProofViaPage,
   decodeJspbStruct,
   extractStreamEventsFromChunk,
   installWaaProofCapture,
@@ -243,5 +245,77 @@ describe('Keep-Alive & XHR WAA proof capture', () => {
     expect(getCachedWaaProof()).toBe('!waa_xhr_proof_token_1234567890');
     uninstall();
     setCachedWaaProof(null);
+  });
+
+  it('actively triggers page input + Run to harvest fresh WAA proof and aborts dummy probe', async () => {
+    setCachedWaaProof(null);
+    let origSendCalled = false;
+    class FakeXHR {
+      open(_method: string, _url: string) {}
+      send(_body?: unknown) { origSendCalled = true; }
+      dispatchEvent(_ev: Event) { return true; }
+    }
+    const fakeWin = { fetch: async () => new Response('ok'), XMLHttpRequest: FakeXHR } as unknown as Window & typeof globalThis;
+    const uninstall = installWaaProofCapture(fakeWin);
+
+    let inputValue = '';
+    const fakeInput = {
+      tagName: 'TEXTAREA',
+      get value() { return inputValue; },
+      set value(v: string) { inputValue = v; },
+      dispatchEvent: () => true,
+    };
+    const fakeBtn = {
+      click() {
+        const xhr = new FakeXHR();
+        xhr.open('POST', 'https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService/StreamGenerateContent');
+        xhr.send(JSON.stringify(['models/gemini-2.5-pro', [], [], [], '!waa_auto_harvested_proof_999999']));
+      },
+    };
+    const fakeDoc = {
+      querySelector(sel: string) {
+        if (sel.includes('textarea')) return fakeInput;
+        if (sel.includes('button')) return fakeBtn;
+        return null;
+      },
+    } as unknown as Document;
+
+    const proof = await acquireWaaProofViaPage('hello world', { doc: fakeDoc, timeoutMs: 2000 });
+    expect(proof).toBe('!waa_auto_harvested_proof_999999');
+    expect(origSendCalled).toBe(false);
+    expect(inputValue).toBe('');
+    uninstall();
+    setCachedWaaProof(null);
+  });
+
+  it('auto-acquires WAA proof when missing and auto-refreshes once on HTTP 403', async () => {
+    const sentProofs: Array<string | null> = [];
+    let callCount = 0;
+    let acquireCalls = 0;
+    const engine = new AIStudioRpcEngine({
+      getCookie: () => '',
+      getApiKey: () => null,
+      getWaaProof: () => null,
+      acquireWaaProof: async () => {
+        acquireCalls++;
+        return acquireCalls === 1 ? '!waa_first_proof_1111111111111' : '!waa_refreshed_proof_2222222222';
+      },
+      fetchImpl: async (_url, init) => {
+        callCount++;
+        const body = JSON.parse(String(init?.body || '[]')) as unknown[];
+        sentProofs.push((body[4] as string | null) ?? null);
+        if (callCount === 1) return new Response('WAA rejected', { status: 403 });
+        return new Response(JSON.stringify([[[[[[null, 'Recovered OK']], 'model']]]]), { status: 200 });
+      },
+    });
+
+    let out = '';
+    await engine.streamGenerate(
+      { model: 'gemini-2.5-pro', stream: false, messages: [{ role: 'user', content: 'ping' }] },
+      { onDelta: (d) => { out += d; } },
+    );
+    expect(acquireCalls).toBe(2);
+    expect(sentProofs).toEqual(['!waa_first_proof_1111111111111', '!waa_refreshed_proof_2222222222']);
+    expect(out).toBe('Recovered OK');
   });
 });

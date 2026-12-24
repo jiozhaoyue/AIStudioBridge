@@ -489,9 +489,30 @@ export function extractWaaProofFromBody(body: unknown): string | null {
   return null;
 }
 
+interface PendingWaaProbe {
+  resolve: (proof: string) => void;
+  abortProbe: boolean;
+}
+
+let activeWaaProbe: PendingWaaProbe | null = null;
+let inflightAcquirePromise: Promise<string | null> | null = null;
+
+function notifyCapturedWaaProof(proof: string): boolean {
+  setCachedWaaProof(proof);
+  if (activeWaaProbe) {
+    const probe = activeWaaProbe;
+    activeWaaProbe = null;
+    probe.resolve(proof);
+    return probe.abortProbe;
+  }
+  return false;
+}
+
 /**
  * Passively observes BOTH `window.fetch` AND `XMLHttpRequest.prototype.send` on aistudio.google.com
  * to capture the freshest WAA proof (`root[4]`) from AI Studio's own MakerSuiteService RPC calls.
+ * When `acquireWaaProofViaPage()` is active, intercepts the page-triggered probe request, captures
+ * its freshly minted WAA proof, and aborts the probe before it hits Google to avoid quota waste.
  */
 export function installWaaProofCapture(
   targetWindow: Window & typeof globalThis = globalThis as Window & typeof globalThis,
@@ -506,10 +527,12 @@ export function installWaaProofCapture(
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
         if (url.includes('MakerSuiteService/')) {
           const proof = extractWaaProofFromBody(init?.body);
-          if (proof) setCachedWaaProof(proof);
+          if (proof && notifyCapturedWaaProof(proof)) {
+            return Promise.reject(new DOMException('AIStudioBridge captured WAA proof from probe', 'AbortError'));
+          }
         }
       } catch {
-        // passive capture must never throw
+        // capture must never throw
       }
       return boundFetch(input, init);
     };
@@ -540,10 +563,17 @@ export function installWaaProofCapture(
         const url = urlMap.get(this) || '';
         if (url.includes('MakerSuiteService/')) {
           const proof = extractWaaProofFromBody(body);
-          if (proof) setCachedWaaProof(proof);
+          if (proof && notifyCapturedWaaProof(proof)) {
+            try {
+              this.dispatchEvent?.(new Event('abort'));
+            } catch {
+              // ignore in mock environments
+            }
+            return;
+          }
         }
       } catch {
-        // passive capture must never throw
+        // capture must never throw
       }
       return origSend.call(this, body);
     };
@@ -559,11 +589,117 @@ export function installWaaProofCapture(
   };
 }
 
+function setNativeInputValue(el: HTMLElement, text: string): void {
+  if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+    const proto =
+      el.tagName === 'TEXTAREA'
+        ? globalThis.HTMLTextAreaElement?.prototype
+        : globalThis.HTMLInputElement?.prototype;
+    const setter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : undefined;
+    if (setter) setter.call(el, text);
+    else (el as HTMLTextAreaElement).value = text;
+  } else {
+    el.textContent = text;
+  }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/**
+ * Actively triggers AI Studio's own UI input + Run button to make the page's official BotGuard VM
+ * mint a fresh WAA proof (`root[4]`), captures it via `installWaaProofCapture`, aborts the dummy
+ * probe before it reaches Google, and clears the input box.
+ */
+export async function acquireWaaProofViaPage(
+  promptText = 'hi',
+  options: { timeoutMs?: number; doc?: Document; abortProbe?: boolean } = {},
+): Promise<string | null> {
+  const doc = options.doc ?? (typeof document !== 'undefined' ? document : null);
+  if (!doc) return null;
+
+  if (inflightAcquirePromise) return inflightAcquirePromise;
+
+  const run = async (): Promise<string | null> => {
+    const inputSelectors = [
+      'ms-autosize-textarea textarea',
+      'textarea[aria-label*="prompt" i]',
+      'textarea[placeholder*="prompt" i]',
+      'textarea[placeholder*="Type something" i]',
+      'ms-prompt-box textarea',
+      'footer textarea',
+      'textarea',
+      '[contenteditable="true"][role="textbox"]',
+    ];
+    let inputEl: HTMLElement | null = null;
+    for (const sel of inputSelectors) {
+      const candidate = doc.querySelector<HTMLElement>(sel);
+      if (candidate) {
+        inputEl = candidate;
+        break;
+      }
+    }
+    if (!inputEl) return null;
+
+    const timeoutMs = options.timeoutMs ?? 8000;
+    const probePromise = new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (activeWaaProbe?.resolve === onResolve) activeWaaProbe = null;
+        resolve(null);
+      }, timeoutMs);
+      const onResolve = (proof: string) => {
+        clearTimeout(timer);
+        resolve(proof);
+      };
+      activeWaaProbe = { resolve: onResolve, abortProbe: options.abortProbe !== false };
+    });
+
+    const probeText = (promptText || 'hi').trim() || 'hi';
+    setNativeInputValue(inputEl, probeText);
+
+    await new Promise((r) => setTimeout(r, 40));
+
+    const runBtnSelectors = [
+      'button[aria-label*="Run" i]:not([disabled])',
+      'ms-run-button button:not([disabled])',
+      'button.run-button:not([disabled])',
+      'button[type="submit"]:not([disabled])',
+    ];
+    let clicked = false;
+    for (const sel of runBtnSelectors) {
+      const btn = doc.querySelector<HTMLElement>(sel);
+      if (btn) {
+        btn.click();
+        clicked = true;
+        break;
+      }
+    }
+    if (!clicked && typeof KeyboardEvent === 'function') {
+      inputEl.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }),
+      );
+    }
+
+    const proof = await probePromise;
+    try {
+      setNativeInputValue(inputEl, '');
+    } catch {
+      // ignore cleanup errors
+    }
+    return proof;
+  };
+
+  inflightAcquirePromise = run().finally(() => {
+    inflightAcquirePromise = null;
+  });
+  return inflightAcquirePromise;
+}
+
 export interface RpcEngineOptions {
   fetchImpl?: typeof fetch;
   getCookie?: () => string;
   getApiKey?: () => string | null;
   getWaaProof?: () => string | null;
+  acquireWaaProof?: (promptText: string) => Promise<string | null>;
   origin?: string;
   maxRetries?: number;
 }
@@ -579,6 +715,7 @@ export class AIStudioRpcEngine {
   private readonly getCookie: () => string;
   private readonly getApiKey: () => string | null;
   private readonly getWaaProof: () => string | null;
+  private readonly acquireWaaProof?: (promptText: string) => Promise<string | null>;
   private readonly origin: string;
   private readonly maxRetries: number;
 
@@ -588,6 +725,9 @@ export class AIStudioRpcEngine {
       options.getCookie ?? (() => (typeof document !== 'undefined' ? document.cookie : ''));
     this.getApiKey = options.getApiKey ?? extractApiKeyFromPage;
     this.getWaaProof = options.getWaaProof ?? getCachedWaaProof;
+    this.acquireWaaProof =
+      options.acquireWaaProof ??
+      (typeof document !== 'undefined' ? (txt) => acquireWaaProofViaPage(txt) : undefined);
     this.origin = options.origin ?? 'https://aistudio.google.com';
     this.maxRetries = options.maxRetries ?? 2;
   }
@@ -615,7 +755,21 @@ export class AIStudioRpcEngine {
   async streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void> {
     const req = normalizeToGeminiRequest(payload);
     const rpcMethod = payload.stream ? 'StreamGenerateContent' : 'GenerateContent';
-    const wireBody = buildMakerSuiteGeneratePayload(req, { waaProof: this.getWaaProof() });
+
+    const lastUserTurn = [...req.contents].reverse().find((t) => t.role === 'user');
+    const lastUserText =
+      lastUserTurn?.parts
+        .map((p) => ('text' in p ? p.text : ''))
+        .filter(Boolean)
+        .join(' ') || 'hi';
+
+    let waaProof = this.getWaaProof();
+    if (!waaProof && this.acquireWaaProof && !hooks.signal?.aborted) {
+      waaProof = await this.acquireWaaProof(lastUserText).catch(() => null);
+    }
+
+    let wireBody = buildMakerSuiteGeneratePayload(req, { waaProof });
+    let refreshedOn403 = false;
 
     let res: Response | null = null;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
@@ -627,6 +781,15 @@ export class AIStudioRpcEngine {
         signal: hooks.signal,
       });
       if (res.ok) break;
+      if (res.status === 403 && !refreshedOn403 && this.acquireWaaProof && !hooks.signal?.aborted) {
+        refreshedOn403 = true;
+        setCachedWaaProof(null);
+        const freshProof = await this.acquireWaaProof(lastUserText).catch(() => null);
+        if (freshProof) {
+          wireBody = buildMakerSuiteGeneratePayload(req, { waaProof: freshProof });
+          continue;
+        }
+      }
       const retryable = res.status === 429 || res.status === 503 || res.status === 502;
       if (!retryable || attempt === this.maxRetries || hooks.signal?.aborted) {
         const errText = await res.text().catch(() => '');

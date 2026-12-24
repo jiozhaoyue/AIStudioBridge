@@ -36,7 +36,8 @@ jobs:
           fi
           PKG_VER="$(node -p "require('./package.json').version")"
           MAN_VER="$(node -p "require('./extension/manifest.json').version")"
-          if [ "$VER" != "$PKG_VER" ] || [ "$VER" != "$MAN_VER" ]; then
+          BASE_VER="${VER%%-*}"
+          if [ "$VER" != "$PKG_VER" ] || [ "$BASE_VER" != "$MAN_VER" ]; then
             echo "Version mismatch: tag=$VER package.json=$PKG_VER manifest.json=$MAN_VER" >&2
             exit 1
           fi

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AIStudioBridge",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Zero-process cross-tab relay bridging aistudio.google.com session quota to PureLuker without overlaying AI Studio.",
   "permissions": [
     "tabs",
@@ -64,5 +64,6 @@
       "id": "aistudio-bridge@pureluker.local",
       "strict_min_version": "128.0"
     }
-  }
+  },
+  "version_name": "0.1.0-rc.1"
 }

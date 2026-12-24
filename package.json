@@ -1,6 +1,6 @@
 {
   "name": "aistudio-bridge",
-  "version": "0.0.1",
+  "version": "0.1.0-rc.1",
   "private": true,
   "type": "module",
   "description": "Zero-process, zero-runtime-dependency browser-native AI Studio cross-tab relay built with TypeScript, esbuild, and Vitest (isomorphic Tampermonkey + MV3).",
