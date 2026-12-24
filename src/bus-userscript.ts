@@ -1,60 +1,89 @@
 import {
+  BridgeMessageSchema,
+  OpenAIChatRequestSchema,
   CHANNEL_NAME,
   MSG_TYPE,
   createRequestId,
   formatOpenAICompletion,
   formatOpenAISSEChunk,
+  type BridgeMessage,
+  type OpenAIChatRequest,
 } from './protocol.js';
+import type { StreamGenerateHooks } from './aistudio-rpc.js';
 
 const REQ_KEY = `${CHANNEL_NAME}:req`;
 const RES_KEY = `${CHANNEL_NAME}:res`;
 
-/**
- * Cross-tab transport abstraction over GM_setValue / GM_addValueChangeListener.
- */
+export interface GMStorageAPI {
+  setValue: (key: string, value: unknown) => void;
+  addValueChangeListener: (
+    key: string,
+    cb: (name: string, oldVal: unknown, newVal: unknown, remote: boolean) => void,
+  ) => unknown;
+}
+
+export interface RpcHostLike {
+  streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void>;
+  countTokens?(payload: OpenAIChatRequest): Promise<unknown>;
+  listDriveSessions?(): Promise<unknown>;
+}
+
+export interface BridgeClientAPI {
+  ping(timeoutMs?: number): Promise<{ ready: boolean; host?: string }>;
+  chatCompletions(payload: OpenAIChatRequest, options?: { signal?: AbortSignal }): Promise<Response>;
+}
+
+declare function GM_setValue(key: string, value: unknown): void;
+declare function GM_addValueChangeListener(
+  key: string,
+  cb: (name: string, oldVal: unknown, newVal: unknown, remote: boolean) => void,
+): unknown;
+
 export class UserscriptBus {
-  constructor(gmApi) {
-    this.gm = gmApi || {
-      setValue: globalThis.GM_setValue,
-      addValueChangeListener: globalThis.GM_addValueChangeListener,
+  private readonly gm: GMStorageAPI;
+
+  constructor(gmApi?: GMStorageAPI) {
+    this.gm = gmApi ?? {
+      setValue: GM_setValue,
+      addValueChangeListener: GM_addValueChangeListener,
     };
   }
 
-  startHost(rpcEngine) {
-    const controllers = new Map();
-    const emit = (msg) => {
+  startHost(rpcEngine: RpcHostLike): unknown {
+    const controllers = new Map<string, AbortController>();
+    const emit = (msg: BridgeMessage) => {
       this.gm.setValue(RES_KEY, { ...msg, _nonce: Math.random() });
     };
 
-    return this.gm.addValueChangeListener(REQ_KEY, async (_name, _oldVal, msg) => {
-      if (!msg || typeof msg !== 'object') return;
+    return this.gm.addValueChangeListener(REQ_KEY, async (_name, _oldVal, rawMsg) => {
+      const parsed = BridgeMessageSchema.safeParse(rawMsg);
+      if (!parsed.success) return;
+      const msg = parsed.data;
+
       if (msg.type === MSG_TYPE.PING) {
         emit({ type: MSG_TYPE.PONG, id: msg.id, ready: true, host: 'aistudio-userscript' });
         return;
       }
       if (msg.type === MSG_TYPE.ABORT) {
-        const ctrl = controllers.get(msg.id);
-        if (ctrl) {
-          ctrl.abort();
-          controllers.delete(msg.id);
-        }
+        controllers.get(msg.id)?.abort();
+        controllers.delete(msg.id);
         return;
       }
-      if (msg.type === MSG_TYPE.COUNT_TOKENS) {
+      if (msg.type === MSG_TYPE.COUNT_TOKENS && rpcEngine.countTokens) {
         try {
           const data = await rpcEngine.countTokens(msg.payload);
           emit({ type: MSG_TYPE.DONE, id: msg.id, data });
         } catch (err) {
-          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String(err.message || err) });
+          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
         }
         return;
       }
-      if (msg.type === MSG_TYPE.LIST_DRIVE_SESSIONS) {
+      if (msg.type === MSG_TYPE.LIST_DRIVE_SESSIONS && rpcEngine.listDriveSessions) {
         try {
           const data = await rpcEngine.listDriveSessions();
           emit({ type: MSG_TYPE.DONE, id: msg.id, data });
         } catch (err) {
-          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String(err.message || err) });
+          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
         }
         return;
       }
@@ -68,7 +97,7 @@ export class UserscriptBus {
           });
           emit({ type: MSG_TYPE.DONE, id: msg.id });
         } catch (err) {
-          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String(err.message || err) });
+          emit({ type: MSG_TYPE.ERROR, id: msg.id, error: String((err as Error).message || err) });
         } finally {
           controllers.delete(msg.id);
         }
@@ -76,17 +105,16 @@ export class UserscriptBus {
     });
   }
 
-  createClient() {
-    const pending = new Map();
+  createClient(): BridgeClientAPI {
+    const pending = new Map<string, { onMessage: (msg: BridgeMessage) => void }>();
 
-    this.gm.addValueChangeListener(RES_KEY, (_name, _oldVal, msg) => {
-      if (!msg || !msg.id) return;
-      const entry = pending.get(msg.id);
-      if (!entry) return;
-      entry.onMessage(msg);
+    this.gm.addValueChangeListener(RES_KEY, (_name, _oldVal, rawMsg) => {
+      const parsed = BridgeMessageSchema.safeParse(rawMsg);
+      if (!parsed.success) return;
+      pending.get(parsed.data.id)?.onMessage(parsed.data);
     });
 
-    const send = (msg) => {
+    const send = (msg: BridgeMessage) => {
       this.gm.setValue(REQ_KEY, { ...msg, _nonce: Math.random() });
     };
 
@@ -103,7 +131,7 @@ export class UserscriptBus {
               if (msg.type === MSG_TYPE.PONG) {
                 clearTimeout(timer);
                 pending.delete(id);
-                resolve(msg);
+                resolve({ ready: msg.ready, host: msg.host });
               }
             },
           });
@@ -113,22 +141,14 @@ export class UserscriptBus {
 
       async chatCompletions(payload, { signal } = {}) {
         const id = createRequestId();
-        const model = payload?.model || 'gemini-2.5-pro';
-        const isStream = Boolean(payload?.stream);
+        const model = payload.model || 'gemini-2.5-pro';
+        const isStream = Boolean(payload.stream);
 
-        if (signal) {
-          signal.addEventListener(
-            'abort',
-            () => {
-              send({ type: MSG_TYPE.ABORT, id });
-            },
-            { once: true },
-          );
-        }
+        signal?.addEventListener('abort', () => send({ type: MSG_TYPE.ABORT, id }), { once: true });
 
         if (isStream) {
           const encoder = new TextEncoder();
-          const stream = new ReadableStream({
+          const stream = new ReadableStream<Uint8Array>({
             start(controller) {
               pending.set(id, {
                 onMessage(msg) {
@@ -149,7 +169,11 @@ export class UserscriptBus {
                   }
                 },
               });
-              send({ type: MSG_TYPE.REQUEST, id, payload });
+              send({
+                type: MSG_TYPE.REQUEST,
+                id,
+                payload: OpenAIChatRequestSchema.parse({ ...payload, model, stream: true }),
+              });
             },
           });
 
@@ -159,12 +183,12 @@ export class UserscriptBus {
           });
         }
 
-        return new Promise((resolve, reject) => {
+        return new Promise<Response>((resolve, reject) => {
           let fullText = '';
           pending.set(id, {
             onMessage(msg) {
               if (msg.type === MSG_TYPE.CHUNK) {
-                fullText += msg.delta || '';
+                fullText += msg.delta;
               } else if (msg.type === MSG_TYPE.DONE) {
                 pending.delete(id);
                 resolve(
@@ -179,7 +203,11 @@ export class UserscriptBus {
               }
             },
           });
-          send({ type: MSG_TYPE.REQUEST, id, payload });
+          send({
+            type: MSG_TYPE.REQUEST,
+            id,
+            payload: OpenAIChatRequestSchema.parse({ ...payload, model, stream: false }),
+          });
         });
       },
     };

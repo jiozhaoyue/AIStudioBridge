@@ -15,7 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Build Userscript + MV3 Extension and run tests
+          cache: 'npm'
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck, build, and run Vitest
         run: npm run verify
       - name: Package MV3 extension zip
         run: |
