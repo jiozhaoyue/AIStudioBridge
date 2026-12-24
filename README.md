@@ -24,11 +24,12 @@
    - **Base URL**：`https://aistudiobridge.invalid/v1`（RFC 2606 保留域，永不发向公网；兼容 `https://bridge.local/v1`）
    - **API Key**：默认任意占位值，亦可使用 `generateBridgeKey()` 生成的 256-bit `asb_...` 令牌进行路由隔离。
 
-## 能力边界与对比 `2api`
+## 对标 `Mag1cFall/AIStudio2API` 协议与上游追踪
 
-- **当前已实现**：文本对话、SSE 流式 / 非流式 JSON、`AbortSignal` 取消、`temperature` / `top_p` / `max_tokens`、`GET /v1/models`（静态常用列表）。
-- **暂未对标完整 `2api`**：`top_k` / `stop` / 惩罚项 / `seed` / `tools`（函数调用）/ Google Search Grounding & Code Execution 工具开关 / `reasoning_effort` / 多模态图片输入 / 动态 `ListModels` RPC。
-- **注意**：ASB 直接调用 MakerSuite 裸 RPC，在 AI Studio 网页中切换工具开关**不会**影响 ASB 发出的请求；需要完整 `2api` 能力时请改用官方 Gemini API（CORS 直连）或独立 `2api` 代理。
+- **权威字段真源**：通过 [upstream.lock.json](./upstream.lock.json) 与 [sync-upstream.yml](./.github/workflows/sync-upstream.yml) 每日追踪 [`Mag1cFall/AIStudio2API`](https://github.com/Mag1cFall/AIStudio2API)（MIT）的 `docs/protocol.md` 稀疏 JSPB 槽位，避免重复造轮子。
+- **已对齐并编码**：`systemInstruction`（index 5）、`waaProof`（index 4）、`tools`（index 6：function / Google Search 含 `-search` 后缀 / Image Search / Code Execution / URL Context / Google Maps）、`toolConfig` 时区（index 13）、`temperature` / `top_p` / `top_k` / `max_tokens` / `stop` / `seed` / `response_format` / `thinkingConfig`（`reasoning_effort` 与 `(low|medium|high|budget)` 后缀）、多模态图片 `inlineData` 与 `ListModels` RPC 解析器。
+- **上游自身不支持/忽略**：`frequency_penalty`、`presence_penalty`、`logprobs`（据 `AIStudio2API §7` 实测）。
+- **无需去 AI Studio 网页手点工具开关**：请求直接通过裸 RPC 发送；但若上游针对特定模型/账户强制校验 WAA proof（`root[4]`），仍需借用 AI Studio 页面自身生成的 fresh proof。
 - 详见 [Docs 站](https://jiozhaoyue.github.io/AIStudioBridge/)。
 
 ## 三轨版本策略

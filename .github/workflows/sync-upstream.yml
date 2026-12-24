@@ -1,0 +1,41 @@
+name: Sync Protocol Upstream (AIStudio2API)
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: check
+        run: |
+          LATEST=$(git ls-remote https://github.com/Mag1cFall/AIStudio2API.git refs/heads/main | awk '{print $1}')
+          CURRENT=$(node -p "require('./upstream.lock.json').commit")
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          echo "changed=$([ "$LATEST" != "$CURRENT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Check if docs/protocol.md changed upstream
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.check.outputs.latest }}
+        run: |
+          OLD=$(node -p "require('./upstream.lock.json').commit")
+          echo "Upstream AIStudio2API moved: $OLD -> $LATEST"
+          PROTOCOL_DIFF=$(gh api "repos/Mag1cFall/AIStudio2API/compare/${OLD}...${LATEST}" --jq '[.files[].filename] | map(select(startswith("docs/protocol") or startswith("internal/aistudio/"))) | length' 2>/dev/null || echo "0")
+          echo "protocol_changes=$PROTOCOL_DIFF" >> "$GITHUB_OUTPUT"
+          if [ "$PROTOCOL_DIFF" = "0" ]; then
+            echo "No protocol/RPC changes detected."
+          else
+            echo "::warning::Mag1cFall/AIStudio2API updated $PROTOCOL_DIFF protocol/aistudio files — review docs/protocol.md against src/aistudio-rpc.ts."
+          fi

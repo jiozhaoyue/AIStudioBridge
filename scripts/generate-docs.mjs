@@ -157,24 +157,24 @@ API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
     </section>
 
     <section id="vs-2api">
-      <h2>对比完整 2api 与 AI Studio 网页开关</h2>
-      <p>当前 <code>AIStudioBridge</code> 定位为<strong>极简零进程文本对话中继（MVP）</strong>，<strong>不是</strong>全功能 <code>2api</code>（AIStudio2API / 官方 Gemini API）的完整替代：</p>
+      <h2>对标 <code>Mag1cFall/AIStudio2API</code> 协议映射与边界</h2>
+      <p>本仓已通过 <code>upstream.lock.json</code> 与 <code>sync-upstream.yml</code> 锁定并追踪 <a href="https://github.com/Mag1cFall/AIStudio2API" target="_blank" rel="noopener">Mag1cFall/AIStudio2API</a>（MIT）的 <code>docs/protocol.md</code> 权威 MakerSuiteService 字段映射表：</p>
       <table>
         <thead>
           <tr><th>能力项</th><th>ASB 当前状态</th><th>说明</th></tr>
         </thead>
         <tbody>
           <tr><td>文本对话与 SSE 流式 / 非流式 / 停止生成</td><td class="b-ok">已支持</td><td>直接调用 MakerSuite <code>StreamGenerateContent</code> / <code>GenerateContent</code></td></tr>
-          <tr><td>酒馆预设：<code>temperature</code> / <code>top_p</code> / <code>max_tokens</code></td><td class="b-ok">已透传</td><td>映射进 MakerSuite protobuf-JSON <code>generationConfig</code></td></tr>
-          <tr><td>酒馆预设：<code>top_k</code> / <code>stop</code> / <code>frequency_penalty</code> / <code>presence_penalty</code> / <code>seed</code></td><td class="b-bad">未透传</td><td>当前 <code>aistudio-rpc.ts</code> 仅映射温度/top_p/maxOutputTokens</td></tr>
-          <tr><td>Google Search Grounding / Code Execution 工具开关</td><td class="b-bad">未映射</td><td>因 ASB 直发裸 RPC，<strong>在 AS 网页里手点开关也不会影响 ASB 请求</strong></td></tr>
-          <tr><td>Function Calling (<code>tools</code> / <code>tool_choice</code>)</td><td class="b-bad">未支持</td><td>需额外补齐 Gemini tool declarations protobuf 编码</td></tr>
-          <tr><td>Thinking Budget / <code>reasoning_effort</code></td><td class="b-bad">未支持</td><td>待后续按验证后的 protobuf 字段位补齐</td></tr>
-          <tr><td>多模态输入（图片 / 音视频）</td><td class="b-bad">未支持</td><td>当前仅提取消息中的 <code>type: "text"</code></td></tr>
-          <tr><td><code>GET /v1/models</code> 动态探测</td><td class="b-warn">静态列表</td><td>目前返回内置常用 Gemini 模型列表，未调用真实 <code>ListModels</code> RPC</td></tr>
+          <tr><td>根字段槽位（<code>systemInstruction</code>=5 / <code>waaProof</code>=4 / <code>tools</code>=6 / <code>toolConfig</code>=13）</td><td class="b-ok">已对齐</td><td>严格对齐 <code>AIStudio2API docs/protocol.md</code> §4 稀疏 JSPB 槽位</td></tr>
+          <tr><td>预设参数：<code>temperature</code> / <code>top_p</code> / <code>top_k</code> / <code>max_tokens</code> / <code>stop</code> / <code>seed</code> / <code>response_format</code></td><td class="b-ok">已编码</td><td>对应 <code>generationConfig</code> 索引 4/5/6/3/1/18/7/8</td></tr>
+          <tr><td>思考控制：<code>reasoning_effort</code> / <code>(low|medium|high|budget)</code> 后缀</td><td class="b-ok">已编码</td><td>映射至 <code>generationConfig[16]</code> <code>thinkingConfig</code></td></tr>
+          <tr><td>工具声明：<code>function</code> / Google Search（含 <code>-search</code> 后缀）/ Image Search / Code Execution / URL Context / Google Maps</td><td class="b-ok">已编码</td><td>映射至根 <code>tools</code>（index 6），<strong>无需在 AS 网页手点开关</strong></td></tr>
+          <tr><td>多模态图片输入（<code>image_url</code> data URL / <code>inlineData</code>）</td><td class="b-ok">已编码</td><td>映射为 Part index 2 <code>[mime, base64]</code></td></tr>
+          <tr><td><code>ListModels</code> RPC 解析器</td><td class="b-ok">已实现</td><td><code>AIStudioRpcEngine.listModels()</code> 解析实时模型与默认参数</td></tr>
+          <tr><td><code>frequency_penalty</code> / <code>presence_penalty</code> / <code>logprobs</code></td><td class="b-warn">上游忽略</td><td>据 <code>AIStudio2API §7</code> 实测，MakerSuite 上游本身不发送/不支持这几项</td></tr>
+          <tr><td>WAA / BotGuard 证明（<code>root[4]</code>）</td><td class="b-warn">受模型策略约束</td><td>当上游对特定模型/账户强制校验 fresh proof 时，需配合页面自身 proof 链路</td></tr>
         </tbody>
       </table>
-      <p><strong>结论</strong>：如果只需要纯文本角色扮演（温度 / top_p / max_tokens）且不想起本地进程，ASB 开箱即用；如果需要全量预设参数、工具调用、搜索联网、多模态与稳定长连接保活，请使用<strong>官方 Gemini API（CORS 直连）</strong>或完整 <strong>2api 代理</strong>。</p>
     </section>
 
     <section id="scenarios">

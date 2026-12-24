@@ -1,4 +1,10 @@
-import { normalizeToGeminiRequest, type NormalizedGeminiRequest, type OpenAIChatRequest } from './protocol.js';
+import {
+  normalizeToGeminiRequest,
+  type GeminiPart,
+  type NormalizedGeminiRequest,
+  type OpenAIChatRequest,
+  type OpenAIToolDef,
+} from './protocol.js';
 
 const MAKERSUITE_BASE =
   'https://alkalimakersuite-pa.clients6.google.com/$rpc/google.internal.alkali.applications.makersuite.v1.MakerSuiteService';
@@ -24,10 +30,6 @@ export async function buildSapisidAuthHeader(
   return `SAPISIDHASH ${ts}_${digest}`;
 }
 
-/**
- * Extracts Google API key (`AIza...`) from the live AI Studio page config
- * (`window.WIZ_global_data` or inline script tags) when running inside aistudio.google.com.
- */
 export function extractApiKeyFromPage(): string | null {
   try {
     const wiz = (globalThis as Record<string, unknown>).WIZ_global_data as
@@ -53,45 +55,167 @@ export function extractApiKeyFromPage(): string | null {
   return null;
 }
 
+function encodePart(part: GeminiPart): unknown[] {
+  if ('inlineData' in part) {
+    // Part field 3 (index 2): inline data [mime, base64]
+    return [null, null, [part.inlineData.mimeType, part.inlineData.data]];
+  }
+  // Part field 2 (index 1): text
+  return [null, part.text];
+}
+
+function encodeTools(tools: OpenAIToolDef[] | undefined, enableSearchSuffix: boolean): unknown[] | null {
+  const entries: unknown[] = [];
+  const fnDecls: unknown[] = [];
+  let hasWebSearch = enableSearchSuffix;
+  let hasImageSearch = false;
+  let hasCodeExec = false;
+  let hasUrlContext = false;
+  let hasMaps = false;
+
+  for (const t of tools ?? []) {
+    const type = String(t.type || '').toLowerCase();
+    if (type === 'function' || (!type && (t.function?.name || t.name))) {
+      const fn = t.function ?? { name: t.name || '', description: t.description, parameters: t.parameters };
+      if (fn.name) fnDecls.push([fn.name, fn.description ?? null, fn.parameters ?? null]);
+    } else if (type === 'web_search' || type === 'web_search_preview' || type === 'googlesearch' || type === 'google_search') {
+      hasWebSearch = true;
+    } else if (type === 'image_search' || type === 'imagesearch') {
+      hasImageSearch = true;
+    } else if (type === 'code_interpreter' || type === 'codeexecution' || type === 'code_execution') {
+      hasCodeExec = true;
+    } else if (type === 'url_context' || type === 'urlcontext') {
+      hasUrlContext = true;
+    } else if (type === 'google_maps' || type === 'googlemaps') {
+      hasMaps = true;
+    }
+  }
+
+  // Verified MakerSuiteService Tool shapes from Mag1cFall/AIStudio2API docs/protocol.md §6
+  if (fnDecls.length) entries.push([null, fnDecls]);
+  if (hasCodeExec) entries.push([[]]);
+  if (hasWebSearch || hasImageSearch) {
+    const searchTypes: unknown[] = [hasWebSearch ? [] : null];
+    if (hasImageSearch) searchTypes.push([]);
+    entries.push([null, null, null, [null, searchTypes]]);
+  }
+  if (hasUrlContext) entries.push([null, null, null, null, null, null, null, []]);
+  if (hasMaps) entries.push([null, null, null, null, null, null, null, null, null, null, []]);
+
+  return entries.length ? entries : null;
+}
+
 /**
- * Builds MakerSuiteService's positional protobuf-JSON array payload for
- * `GenerateContent` / `StreamGenerateContent`:
- *   [modelName, contentsArray, safetySettings, generationConfigArray, systemInstructionArray]
+ * Builds MakerSuiteService's verified sparse JSPB array payload aligned with
+ * Mag1cFall/AIStudio2API (`docs/protocol.md` §4 & §6):
+ *   Root indices:
+ *     0  (field 1) : `models/<MODEL_ID>`
+ *     1  (field 2) : contents
+ *     2  (field 3) : safetySettings
+ *     3  (field 4) : generationConfig
+ *     4  (field 5) : fresh WAA proof (null when omitted)
+ *     5  (field 6) : systemInstruction ([parts, 'user'])
+ *     6  (field 7) : tools
+ *     10 (field 11): fixed 1
+ *     13 (field 14): toolConfig ([[null, null, timezone]])
  */
-export function buildMakerSuiteGeneratePayload(req: NormalizedGeminiRequest): unknown[] {
-  const contents = req.contents.map((turn) => [
-    turn.parts.map((p) => [null, p.text]),
-    turn.role,
-  ]);
+export function buildMakerSuiteGeneratePayload(
+  req: NormalizedGeminiRequest,
+  options: { waaProof?: string | null; timezone?: string } = {},
+): unknown[] {
+  const contents = req.contents.map((turn) => [turn.parts.map(encodePart), turn.role]);
   const safetySettings = [
     [null, null, 7, 5],
     [null, null, 8, 5],
     [null, null, 9, 5],
     [null, null, 10, 5],
   ];
-  const generationConfig: unknown[] = [
-    null,
-    null,
-    null,
-    req.generationConfig.maxOutputTokens ?? null,
-    req.generationConfig.temperature ?? null,
-    req.generationConfig.topP ?? null,
-    null,
-    null,
-    null,
-  ];
-  const systemInstruction = req.systemInstruction
-    ? [req.systemInstruction.parts.map((p) => [null, p.text]), 'system']
-    : null;
 
-  return [`models/${req.model}`, contents, safetySettings, generationConfig, systemInstruction];
+  const gc = req.generationConfig;
+  const generationConfig: unknown[] = new Array(19).fill(null);
+  if (gc.stopSequences?.length) generationConfig[1] = gc.stopSequences;
+  generationConfig[3] = gc.maxOutputTokens ?? null;
+  generationConfig[4] = gc.temperature ?? null;
+  generationConfig[5] = gc.topP ?? null;
+  if (gc.topK !== undefined) generationConfig[6] = gc.topK;
+  if (gc.responseMimeType) generationConfig[7] = gc.responseMimeType;
+  if (gc.responseSchema) generationConfig[8] = gc.responseSchema;
+  generationConfig[13] = 1;
+  if (gc.thinkingLevel !== undefined || gc.thinkingBudget !== undefined) {
+    generationConfig[16] = [1, gc.thinkingBudget ?? null, null, gc.thinkingLevel ?? null];
+  }
+  if (gc.seed !== undefined) generationConfig[18] = gc.seed;
+  while (generationConfig.length > 14 && generationConfig[generationConfig.length - 1] === null) {
+    generationConfig.pop();
+  }
+
+  const systemInstruction = req.systemInstruction
+    ? [req.systemInstruction.parts.map((p) => [null, p.text]), 'user']
+    : null;
+  const tools = encodeTools(req.tools, req.enableSearchSuffix);
+  const tz = options.timezone || (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  })();
+
+  const root: unknown[] = [
+    `models/${req.model}`,
+    contents,
+    safetySettings,
+    generationConfig,
+    options.waaProof ?? null,
+    systemInstruction,
+    tools,
+    null,
+    null,
+    null,
+    1,
+    null,
+    null,
+    [[null, null, tz]],
+  ];
+  return root;
+}
+
+export interface DiscoveredModel {
+  id: string;
+  displayName?: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+  defaultTemperature?: number;
+  defaultTopP?: number;
+  defaultTopK?: number;
+}
+
+/**
+ * Parses MakerSuiteService `ListModels` response rows per Mag1cFall/AIStudio2API §4.
+ */
+export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
+  const rows = Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : [];
+  const models: DiscoveredModel[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
+    const id = row[0].replace(/^models\//, '');
+    if (!id) continue;
+    models.push({
+      id,
+      displayName: typeof row[3] === 'string' ? row[3] : undefined,
+      inputTokenLimit: typeof row[5] === 'number' ? row[5] : undefined,
+      outputTokenLimit: typeof row[6] === 'number' ? row[6] : undefined,
+      defaultTemperature: typeof row[8] === 'number' ? row[8] : undefined,
+      defaultTopP: typeof row[9] === 'number' ? row[9] : undefined,
+      defaultTopK: typeof row[10] === 'number' ? row[10] : undefined,
+    });
+  }
+  return models;
 }
 
 function collectProtobufTextLeaves(node: unknown, out: string[]): void {
   if (!Array.isArray(node)) return;
-  // MakerSuite part node shape: [null, "text delta", ...]
   if (node.length >= 2 && node[0] === null && typeof node[1] === 'string' && node[1].length > 0) {
-    // Exclude model/role/metadata tokens like "model" or "STOP"
     const candidate = node[1];
     if (candidate !== 'model' && candidate !== 'user' && candidate !== 'STOP') {
       out.push(candidate);
@@ -214,9 +338,20 @@ export class AIStudioRpcEngine {
     }
   }
 
+  async listModels(): Promise<DiscoveredModel[]> {
+    const res = await this.fetchImpl(`${MAKERSUITE_BASE}/ListModels`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: await this.headers(),
+      body: '[]',
+    });
+    if (!res.ok) throw new Error(`ListModels failed (${res.status})`);
+    return parseListModelsResponse(await res.json());
+  }
+
   async countTokens(payload: OpenAIChatRequest): Promise<unknown> {
     const req = normalizeToGeminiRequest(payload);
-    const contents = req.contents.map((turn) => [turn.parts.map((p) => [null, p.text]), turn.role]);
+    const contents = req.contents.map((turn) => [turn.parts.map(encodePart), turn.role]);
     const res = await this.fetchImpl(`${MAKERSUITE_BASE}/CountTokens`, {
       method: 'POST',
       credentials: 'include',
