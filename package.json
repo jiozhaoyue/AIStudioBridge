@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "verify": "npm run typecheck && npm run build && npm test",
+    "check:glue": "node scripts/check-glue-budget.mjs",
+    "verify": "npm run typecheck && npm run build && npm run check:glue && npm test",
     "sync-upstream": "node scripts/sync-upstream-mappings.mjs",
     "relay": "node relay/asb-relay.mjs"
   },
