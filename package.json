@@ -3,13 +3,14 @@
   "version": "0.1.0-rc.1",
   "private": true,
   "type": "module",
-  "description": "Zero-process, zero-runtime-dependency browser-native AI Studio cross-tab relay built with TypeScript, esbuild, and Vitest (isomorphic Tampermonkey + MV3).",
+  "description": "Zero-backend browser-native cross-tab bridge relaying Google AI Studio sessions via standard OpenAI fetch interception. | 零本地进程、浏览器原生跨标签页中继器，通过标准 OpenAI fetch 拦截桥接 Google AI Studio 会话。",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "verify": "npm run typecheck && npm run build && npm test",
-    "sync-upstream": "node scripts/sync-upstream-mappings.mjs"
+    "sync-upstream": "node scripts/sync-upstream-mappings.mjs",
+    "relay": "node relay/asb-relay.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.278",
@@ -21,5 +22,5 @@
   "engines": {
     "node": ">=18.0.0"
   },
-  "license": "MIT"
+  "license": "AGPL-3.0-only"
 }

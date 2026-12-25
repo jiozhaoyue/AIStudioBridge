@@ -25,9 +25,19 @@
         "https://aistudio.google.com/*"
       ],
       "js": [
+        "aistudio-main.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://aistudio.google.com/*"
+      ],
+      "js": [
         "content-aistudio.js"
       ],
-      "run_at": "document_idle"
+      "run_at": "document_start"
     },
     {
       "matches": [

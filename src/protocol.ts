@@ -25,6 +25,7 @@ export const MSG_TYPE = {
   COUNT_TOKENS: 'COUNT_TOKENS',
   LIST_MODELS: 'LIST_MODELS',
   LIST_DRIVE_SESSIONS: 'LIST_DRIVE_SESSIONS',
+  GET_QUOTA: 'GET_QUOTA',
 } as const;
 
 export interface ChatMessage {
@@ -113,7 +114,8 @@ export type BridgeMessage =
   | { type: typeof MSG_TYPE.ABORT; id: string }
   | { type: typeof MSG_TYPE.COUNT_TOKENS; id: string; payload: OpenAIChatRequest }
   | { type: typeof MSG_TYPE.LIST_MODELS; id: string }
-  | { type: typeof MSG_TYPE.LIST_DRIVE_SESSIONS; id: string };
+  | { type: typeof MSG_TYPE.LIST_DRIVE_SESSIONS; id: string }
+  | { type: typeof MSG_TYPE.GET_QUOTA; id: string };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);

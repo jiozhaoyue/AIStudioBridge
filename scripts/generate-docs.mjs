@@ -186,6 +186,16 @@ API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
       </ul>
     </section>
 
+    <section id="verification">
+      <h2>产物 Hash 校验、隐私边界与常见问题排查</h2>
+      <ul>
+        <li><strong>SHA-256 校验</strong>：每次 Release 同步产出 <code>SHA256SUMS.txt</code>，使用 <code>sha256sum -c SHA256SUMS.txt --ignore-missing</code> 核对 <code>AIStudioBridge.user.js</code> 与 <code>AIStudioBridge-mv3.zip</code>。</li>
+        <li><strong>SLSA 构建溯源</strong>：CI 通过 <code>actions/attest-build-provenance@v2</code> 签发无密钥证明，运行 <code>gh attestation verify AIStudioBridge-mv3.zip --repo jiozhaoyue/AIStudioBridge</code> 即可核验来源。</li>
+        <li><strong>隐私零外传</strong>：仅在本地浏览器跨标签页通信，绝不向任何第三方服务器发送 Cookie 或对话数据。</li>
+        <li><strong>保活与排查</strong>：将 <code>aistudio.google.com</code> 加入浏览器「永不休眠」白名单以配合内置 <code>keepalive.ts</code>；遇 WAA Proof 校验失败时刷新 AI Studio 标签页即可恢复。</li>
+      </ul>
+    </section>
+
     <section id="release">
       <h2>为什么必须 <code>dist</code> 与三轨版本策略</h2>
       <ul>
@@ -201,5 +211,11 @@ API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
 `;
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
-fs.writeFileSync(OUT_PATH, html, 'utf8');
+const cnPath = path.join(path.dirname(OUT_PATH), 'index_cn.html');
+  const langBarCn = '<div style="text-align:right;font-size:12px;padding:6px 24px;border-bottom:1px solid #323238;background:#16161a;"><a href="./index.html" style="color:#2DD4BF;text-decoration:none;">English</a> | <strong style="color:#E9E9ED;">简体中文</strong></div>';
+  const htmlCn = html.replace('<body>', '<body>' + langBarCn);
+  fs.writeFileSync(cnPath, htmlCn, 'utf8');
+  const langBarEn = '<div style="text-align:right;font-size:12px;padding:6px 24px;border-bottom:1px solid #323238;background:#16161a;"><strong style="color:#E9E9ED;">English</strong> | <a href="./index_cn.html" style="color:#2DD4BF;text-decoration:none;">简体中文</a></div>';
+  const htmlEn = html.replace('<html lang="zh-CN"', '<html lang="en"').replace('<body>', '<body>' + langBarEn);
+  fs.writeFileSync(OUT_PATH, htmlEn, 'utf8');
 console.log(`[generate-docs] Generated dark docs site: ${OUT_PATH}`);

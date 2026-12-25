@@ -34,14 +34,57 @@ export async function buildSapisidAuthHeader(
   cookieString = '',
   origin = 'https://aistudio.google.com',
 ): Promise<string | null> {
-  const match = cookieString.match(/(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID)=([^;]+)/);
-  if (!match) return null;
+  const readCookie = (name: string): string | null => {
+    const m = cookieString.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return m ? m[1] : null;
+  };
+  const sapisid = readCookie('SAPISID');
+  const p1 = readCookie('__Secure-1PAPISID');
+  const p3 = readCookie('__Secure-3PAPISID');
+  const primary = sapisid || p3;
+  if (!primary && !p1) return null;
   const ts = Math.floor(Date.now() / 1000);
-  const digest = await sha1Hex(`${ts} ${match[1]} ${origin}`);
-  return `SAPISIDHASH ${ts}_${digest}`;
+  const parts: string[] = [];
+  if (primary) parts.push(`SAPISIDHASH ${ts}_${await sha1Hex(`${ts} ${primary} ${origin}`)}`);
+  if (p1) parts.push(`SAPISID1PHASH ${ts}_${await sha1Hex(`${ts} ${p1} ${origin}`)}`);
+  if (p3) parts.push(`SAPISID3PHASH ${ts}_${await sha1Hex(`${ts} ${p3} ${origin}`)}`);
+  return parts.join(' ');
+}
+
+let capturedMakerSuiteApiKey: string | null = null;
+
+export function setCapturedApiKey(key: string | null): void {
+  capturedMakerSuiteApiKey = key && /^AIza[0-9A-Za-z_-]{30,}$/.test(key) ? key : null;
+}
+
+export function getCapturedApiKey(): string | null {
+  return capturedMakerSuiteApiKey;
+}
+
+export interface CapturedMakerSuiteHeaders {
+  visitId?: string | null;
+  extBin?: string | null;
+  g1Tier?: string | null;
+}
+
+const capturedHeaders: { visitId: string | null; extBin: string | null; g1Tier: string | null } = {
+  visitId: null,
+  extBin: null,
+  g1Tier: null,
+};
+
+export function setCapturedHeaders(partial: CapturedMakerSuiteHeaders): void {
+  if (partial.visitId) capturedHeaders.visitId = partial.visitId;
+  if (partial.extBin) capturedHeaders.extBin = partial.extBin;
+  if (partial.g1Tier) capturedHeaders.g1Tier = partial.g1Tier;
+}
+
+export function getCapturedHeaders(): Readonly<typeof capturedHeaders> {
+  return capturedHeaders;
 }
 
 export function extractApiKeyFromPage(): string | null {
+  if (capturedMakerSuiteApiKey) return capturedMakerSuiteApiKey;
   try {
     const wiz = (globalThis as Record<string, unknown>).WIZ_global_data as
       | Record<string, unknown>
@@ -194,6 +237,22 @@ export function buildMakerSuiteGeneratePayload(
   return root;
 }
 
+export interface AccountBenefitTier {
+  tier: 0 | 1 | 2 | 3;
+  isTrial: boolean;
+  g1TierHeader: 'TIER1' | 'TIER2' | null;
+}
+
+export function parseBenefitTierResponse(raw: unknown): AccountBenefitTier {
+  const arr = Array.isArray(raw) ? raw : [];
+  const rawTier = typeof arr[0] === 'number' ? arr[0] : 0;
+  const tier = (rawTier === 1 || rawTier === 2 || rawTier === 3 ? rawTier : 0) as 0 | 1 | 2 | 3;
+  const paidFlag = arr.length >= 3 ? Boolean(arr[2]) : true;
+  const isTrial = (tier === 1 || tier === 2) && !paidFlag;
+  const g1TierHeader = tier === 1 ? 'TIER1' : tier === 2 ? 'TIER2' : null;
+  return { tier, isTrial, g1TierHeader };
+}
+
 export interface DiscoveredModel {
   id: string;
   displayName?: string;
@@ -202,7 +261,34 @@ export interface DiscoveredModel {
   defaultTemperature?: number;
   defaultTopP?: number;
   defaultTopK?: number;
+  methods?: string[];
+  accessModes?: number[];
+  paid?: boolean;
+  paidSubOnly?: boolean;
   capabilities?: string[];
+}
+
+export function isModelCallableForAccount(
+  model: DiscoveredModel,
+  benefit: AccountBenefitTier = { tier: 0, isTrial: false, g1TierHeader: null },
+): boolean {
+  if (!model.methods || !model.methods.includes('generateContent')) {
+    return false;
+  }
+  const rawModes = model.accessModes ?? [];
+  if (rawModes.length === 0) {
+    return true;
+  }
+  const effectiveModes = rawModes.filter(
+    (m) => !(benefit.isTrial && model.paidSubOnly && (m === 3 || m === 4)),
+  );
+  if (benefit.tier === 2 && (effectiveModes.includes(3) || effectiveModes.includes(4))) {
+    return true;
+  }
+  if (benefit.tier === 1 && effectiveModes.includes(3)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -215,6 +301,14 @@ export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
     if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
     const id = row[0].replace(/^models\//, '');
     if (!id) continue;
+    const methods = Array.isArray(row[7])
+      ? row[7].filter((m): m is string => typeof m === 'string')
+      : undefined;
+    const accessModes = Array.isArray(row[82])
+      ? row[82].filter((m): m is number => typeof m === 'number')
+      : undefined;
+    const paid = row[77] === 2 ? true : undefined;
+    const paidSubOnly = Boolean(row[95]) ? true : undefined;
     const capCodes = Array.isArray(row[64]) ? row[64] : [];
     const capabilities = capCodes
       .filter((c): c is number => typeof c === 'number')
@@ -227,6 +321,10 @@ export function parseListModelsResponse(raw: unknown): DiscoveredModel[] {
       defaultTemperature: typeof row[8] === 'number' ? row[8] : undefined,
       defaultTopP: typeof row[9] === 'number' ? row[9] : undefined,
       defaultTopK: typeof row[10] === 'number' ? row[10] : undefined,
+      methods: methods?.length ? methods : undefined,
+      accessModes: accessModes?.length ? accessModes : undefined,
+      paid,
+      paidSubOnly,
       capabilities: capabilities.length ? capabilities : undefined,
     });
   }
@@ -732,7 +830,9 @@ export class AIStudioRpcEngine {
     this.maxRetries = options.maxRetries ?? 2;
   }
 
-  private async headers(): Promise<Record<string, string>> {
+  private cachedBenefitTier: AccountBenefitTier | null = null;
+
+  private async headers(includeTier = true): Promise<Record<string, string>> {
     const h: Record<string, string> = {
       'Content-Type': 'application/json+protobuf',
       'X-Goog-AuthUser': '0',
@@ -742,7 +842,35 @@ export class AIStudioRpcEngine {
     if (auth) h.Authorization = auth;
     const apiKey = this.getApiKey();
     if (apiKey) h['X-Goog-Api-Key'] = apiKey;
+    const cap = getCapturedHeaders();
+    if (cap.visitId) h['X-AIStudio-Visit-Id'] = cap.visitId;
+    if (cap.extBin) h['X-Goog-Ext-519733851-Bin'] = cap.extBin;
+    if (includeTier) {
+      const tierHeader = this.cachedBenefitTier?.g1TierHeader || cap.g1Tier;
+      if (tierHeader) h['X-AIStudio-G1-Tier'] = tierHeader;
+    }
     return h;
+  }
+
+  async getBenefitTier(forceRefresh = false): Promise<AccountBenefitTier> {
+    if (this.cachedBenefitTier && !forceRefresh) return this.cachedBenefitTier;
+    try {
+      const res = await this.fetchImpl(`${MAKERSUITE_BASE}/GetAiStudioBenefitTier`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: await this.headers(false),
+        body: '[]',
+      });
+      if (res.ok) {
+        const parsed = parseBenefitTierResponse(await res.json());
+        this.cachedBenefitTier = parsed;
+        if (parsed.g1TierHeader) setCapturedHeaders({ g1Tier: parsed.g1TierHeader });
+        return parsed;
+      }
+    } catch {
+      // Fallback to free tier if unavailable
+    }
+    return this.cachedBenefitTier ?? { tier: 0, isTrial: false, g1TierHeader: null };
   }
 
   private emitEvents(rawChunk: string, hooks: StreamGenerateHooks): void {
@@ -754,18 +882,23 @@ export class AIStudioRpcEngine {
 
   async streamGenerate(payload: OpenAIChatRequest, hooks: StreamGenerateHooks): Promise<void> {
     const req = normalizeToGeminiRequest(payload);
-    const rpcMethod = payload.stream ? 'StreamGenerateContent' : 'GenerateContent';
+    const rpcMethod = 'GenerateContent';
+    if (!this.cachedBenefitTier) {
+      await this.getBenefitTier().catch(() => null);
+    }
 
-    const lastUserTurn = [...req.contents].reverse().find((t) => t.role === 'user');
-    const lastUserText =
-      lastUserTurn?.parts
-        .map((p) => ('text' in p ? p.text : ''))
+    const bindingText =
+      req.contents
+        .flatMap((turn) => turn.parts.map((p) => ('text' in p ? p.text : '')))
         .filter(Boolean)
         .join(' ') || 'hi';
 
-    let waaProof = this.getWaaProof();
-    if (!waaProof && this.acquireWaaProof && !hooks.signal?.aborted) {
-      waaProof = await this.acquireWaaProof(lastUserText).catch(() => null);
+    let waaProof: string | null = null;
+    if (this.acquireWaaProof && !hooks.signal?.aborted) {
+      waaProof = await this.acquireWaaProof(bindingText).catch(() => null);
+    }
+    if (!waaProof) {
+      waaProof = this.getWaaProof();
     }
 
     let wireBody = buildMakerSuiteGeneratePayload(req, { waaProof });
@@ -784,7 +917,7 @@ export class AIStudioRpcEngine {
       if (res.status === 403 && !refreshedOn403 && this.acquireWaaProof && !hooks.signal?.aborted) {
         refreshedOn403 = true;
         setCachedWaaProof(null);
-        const freshProof = await this.acquireWaaProof(lastUserText).catch(() => null);
+        const freshProof = await this.acquireWaaProof(bindingText).catch(() => null);
         if (freshProof) {
           wireBody = buildMakerSuiteGeneratePayload(req, { waaProof: freshProof });
           continue;
@@ -824,6 +957,7 @@ export class AIStudioRpcEngine {
   }
 
   async listModels(): Promise<DiscoveredModel[]> {
+    const benefit = await this.getBenefitTier(true);
     const res = await this.fetchImpl(`${MAKERSUITE_BASE}/ListModels`, {
       method: 'POST',
       credentials: 'include',
@@ -831,7 +965,9 @@ export class AIStudioRpcEngine {
       body: '[]',
     });
     if (!res.ok) throw new Error(`ListModels failed (${res.status})`);
-    return parseListModelsResponse(await res.json());
+    const all = parseListModelsResponse(await res.json());
+    const callable = all.filter((m) => isModelCallableForAccount(m, benefit));
+    return callable.length > 0 ? callable : all;
   }
 
   async countTokens(payload: OpenAIChatRequest): Promise<unknown> {
@@ -845,6 +981,20 @@ export class AIStudioRpcEngine {
     });
     if (!res.ok) throw new Error(`CountTokens failed (${res.status})`);
     return res.json();
+  }
+
+  async getAccountQuota(): Promise<{
+    benefitTier: AccountBenefitTier;
+    models: DiscoveredModel[];
+    queriedAt: number;
+  }> {
+    const benefitTier = await this.getBenefitTier(true);
+    const models = await this.listModels();
+    return {
+      benefitTier,
+      models,
+      queriedAt: Date.now(),
+    };
   }
 
   async listDriveSessions(): Promise<unknown> {

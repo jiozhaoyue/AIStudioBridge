@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   AIStudioRpcEngine,
+  isModelCallableForAccount,
+  parseBenefitTierResponse,
   acquireWaaProofViaPage,
   decodeJspbStruct,
   extractStreamEventsFromChunk,
@@ -300,7 +302,10 @@ describe('Keep-Alive & XHR WAA proof capture', () => {
         acquireCalls++;
         return acquireCalls === 1 ? '!waa_first_proof_1111111111111' : '!waa_refreshed_proof_2222222222';
       },
-      fetchImpl: async (_url, init) => {
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('GetAiStudioBenefitTier')) {
+          return new Response('[0,null,0]', { status: 200 });
+        }
         callCount++;
         const body = JSON.parse(String(init?.body || '[]')) as unknown[];
         sentProofs.push((body[4] as string | null) ?? null);
@@ -317,5 +322,43 @@ describe('Keep-Alive & XHR WAA proof capture', () => {
     expect(acquireCalls).toBe(2);
     expect(sentProofs).toEqual(['!waa_first_proof_1111111111111', '!waa_refreshed_proof_2222222222']);
     expect(out).toBe('Recovered OK');
+  });
+});
+
+describe('Account benefit tier & live ListModels callable filtering', () => {
+  it('filters out paid-only, trial-locked (field 96), Ultra-only, and non-generateContent models', () => {
+    const proTrial = parseBenefitTierResponse([1, null, 0]);
+    expect(proTrial).toEqual({ tier: 1, isTrial: true, g1TierHeader: 'TIER1' });
+
+    expect(
+      isModelCallableForAccount(
+        { id: 'gemini-3.8-flash', methods: ['generateContent', 'countTokens'] },
+        proTrial,
+      ),
+    ).toBe(true);
+    expect(
+      isModelCallableForAccount(
+        { id: 'gemini-3-flash-preview', methods: ['generateContent'], accessModes: [1, 3] },
+        proTrial,
+      ),
+    ).toBe(true);
+    expect(
+      isModelCallableForAccount(
+        { id: 'gemini-4-neon', methods: ['generateContent'], accessModes: [1, 3], paidSubOnly: true },
+        proTrial,
+      ),
+    ).toBe(false);
+    expect(
+      isModelCallableForAccount(
+        { id: 'antigravity-preview', methods: ['generateContent'], accessModes: [1] },
+        proTrial,
+      ),
+    ).toBe(false);
+    expect(
+      isModelCallableForAccount(
+        { id: 'gemini-live-1' },
+        proTrial,
+      ),
+    ).toBe(false);
   });
 });
