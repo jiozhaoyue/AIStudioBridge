@@ -84,30 +84,79 @@ export async function probeChannel(settings: AsbSettings): Promise<{
   }
 }
 
+let wvCoreReadyPromise: Promise<void> | null = null;
+let wvCoreReady = false;
+
+async function pingHostWebViewCore(timeoutMs = 1500): Promise<boolean> {
+  const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
+  if (!wv?.isEnabled?.()) return false;
+  const reqId = createRequestId();
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      off();
+      resolve(false);
+    }, timeoutMs);
+    const off = wv.onMessage(ASB_WV_ID, (msg: any) => {
+      if (msg?.id !== reqId) return;
+      clearTimeout(timer);
+      off();
+      resolve(msg?.type === MSG_TYPE.PONG && Boolean(msg?.ready));
+    });
+    void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.PING, id: reqId }).catch(() => {
+      clearTimeout(timer);
+      off();
+      resolve(false);
+    });
+  });
+}
+
 export async function ensureHostWebViewCore(coreCodeOrUrl = CORE_SCRIPT_DEFAULT_URL): Promise<void> {
   const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
   if (!wv?.isEnabled?.()) throw new Error('Host WebView capability is disabled');
-  await wv.open(ASB_WV_ID, AI_STUDIO_URL, { visible: false, userAgentMode: 'chrome', idleTimeoutMs: 10 * 60 * 1000 });
-  // Wait briefly for navigation commit before checking/injecting core
-  await new Promise((r) => setTimeout(r, 800));
-  if (/^https?:\/\//i.test(coreCodeOrUrl)) {
-    // Prefer host-side fetch (bypasses AI Studio page CSP) and inject raw JS directly
-    let code: string | null = null;
-    try {
+  if (wvCoreReady && (await pingHostWebViewCore(1200))) {
+    return;
+  }
+  if (wvCoreReadyPromise) return wvCoreReadyPromise;
+
+  wvCoreReadyPromise = (async () => {
+    wvCoreReady = false;
+    await wv.open(ASB_WV_ID, AI_STUDIO_URL, { visible: false, userAgentMode: 'chrome', idleTimeoutMs: 10 * 60 * 1000 });
+
+    let code: string;
+    if (/^https?:\/\//i.test(coreCodeOrUrl)) {
       const hostFetch = (globalThis as any).__HOST_BRIDGE__?.fetch || globalThis.fetch;
       const res = await hostFetch(coreCodeOrUrl);
-      if (res?.ok) code = await res.text();
-    } catch {
-      code = null;
+      if (!res?.ok) {
+        throw new Error(`Failed to fetch core script (${res?.status || 'network error'}): ${coreCodeOrUrl}`);
+      }
+      code = await res.text();
+    } else {
+      code = coreCodeOrUrl;
     }
-    if (code) {
-      await wv.injectScript(ASB_WV_ID, `if (!window.__ASB_CORE__) {\n${code}\n}`);
-      return;
+
+    // Retry handshake-verified injection until the child WebView commits navigation
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        await wv.injectScript(ASB_WV_ID, `if (!window.__ASB_CORE__) {\n${code}\n}`);
+        if (await pingHostWebViewCore(1500)) {
+          wvCoreReady = true;
+          return;
+        }
+      } catch (err) {
+        lastErr = err;
+      }
+      await new Promise((r) => setTimeout(r, 350));
     }
-    const loader = `if (!window.__ASB_CORE__) { fetch(${JSON.stringify(coreCodeOrUrl)}).then(r=>r.text()).then(c=>{ var s=document.createElement('script'); s.textContent=c; document.documentElement.appendChild(s); }); }`;
-    await wv.injectScript(ASB_WV_ID, loader);
-  } else {
-    await wv.injectScript(ASB_WV_ID, coreCodeOrUrl);
+    throw new Error(
+      `Host WebView core handshake failed after retries${lastErr ? `: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}` : ''}`,
+    );
+  })();
+
+  try {
+    await wvCoreReadyPromise;
+  } finally {
+    wvCoreReadyPromise = null;
   }
 }
 
@@ -133,7 +182,13 @@ export function installHostWebViewFetchInterceptor(): void {
       return origFetch(input, init);
     }
 
-    await ensureHostWebViewCore().catch(() => {});
+    try {
+      await ensureHostWebViewCore();
+    } catch (err) {
+      return new Response(JSON.stringify({
+        error: { message: err instanceof Error ? err.message : String(err) },
+      }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+    }
     const reqId = createRequestId();
     const pathname = new URL(urlStr).pathname;
 

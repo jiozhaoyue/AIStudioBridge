@@ -73,7 +73,7 @@ jobs:
           ## AIStudioBridge ${TAG}
 
           > **重要提醒**
-          > 配合 **PureLuker** 或其他纯前端 Web 客户端时，浏览器扩展/油猴脚本需在真实浏览器中运行；薄壳 App 请配合 `asb-aistudio-core.js` 与 `AIStudioBridge-st-extension.zip` 或局域网 `asb-relay.mjs`。
+          > 配合任意纯前端 Web 客户端时，浏览器扩展/油猴脚本需在真实浏览器中运行；原生薄壳 App 请配合 `asb-aistudio-core.js`（中立 `window.__HOST_BRIDGE__.webview` 契约）与 `AIStudioBridge-st-extension.zip` 或局域网 `asb-relay.mjs`。
 
           ### 安装产物
           - **Tampermonkey / Violentmonkey**：\`AIStudioBridge.user.js\`

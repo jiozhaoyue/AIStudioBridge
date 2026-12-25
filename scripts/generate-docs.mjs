@@ -110,12 +110,12 @@ const html = `<!DOCTYPE html>
 
   <main>
     <h1>AIStudioBridge</h1>
-    <p>零本地进程、浏览器原生跨标签页中继器：将已登录的 <code>aistudio.google.com</code> 会话配额通过标准 OpenAI-compatible HTTP <code>fetch</code> 拦截契约（<code>document_start</code> + <code>world: "MAIN"</code>）桥接给任意纯前端 Web 客户端（如 <strong>any compatible web client</strong>、<strong>compatible web clients</strong> 或其他静态托管聊天前端）。</p>
+    <p>零本地进程、浏览器原生跨标签页中继器：将已登录的 <code>aistudio.google.com</code> 会话配额通过标准 OpenAI-compatible HTTP <code>fetch</code> 拦截契约（<code>document_start</code> + <code>world: "MAIN"</code>）桥接给任意纯前端 Web 客户端。</p>
 
     <div class="callout" id="browser-only">
-      <strong>必读限制（web clients 用户）</strong><br/>
-      想要配合 <strong>AIStudioBridge（ASB）</strong> 使用 <strong>any compatible web client</strong> 或 <strong>compatible web clients</strong>，<strong>必须通过纯前端 + 真实浏览器运行</strong>（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。<br/>
-      <strong>桌面版（Tauri / Electron）与 Android APK 的 WebView 无法安装 Chrome/Edge/Tampermonkey 扩展，ASB 对桌面版和 APK 完全无效。</strong>
+      <strong>运行形态说明</strong><br/>
+      使用 <strong>AIStudioBridge（ASB）</strong> 的 MV3 扩展或油猴脚本对接纯前端 Web 客户端时，<strong>必须通过真实浏览器运行</strong>（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。<br/>
+      无扩展能力的原生薄壳 WebView 请通过中立 <code>window.__HOST_BRIDGE__.webview</code> 契约加载 <code>asb-aistudio-core.js</code>，或连接 <code>asb-relay.mjs</code>。
     </div>
 
     <section id="usage">
@@ -123,9 +123,9 @@ const html = `<!DOCTYPE html>
       <ol>
         <li>安装发行产物（需先经 <code>npm run build</code> 构建至 <code>dist/</code>）：Tampermonkey 脚本 <code>AIStudioBridge.user.js</code> 或 MV3 扩展 <code>AIStudioBridge-mv3.zip</code>。</li>
         <li>标签页 1：打开并登录 <a href="https://aistudio.google.com/" target="_blank" rel="noopener">aistudio.google.com</a>（保持打开，不会被 iframe 覆盖）。</li>
-        <li>标签页 2：打开 <strong>any compatible web client</strong> / <strong>compatible web clients</strong> / 任意纯前端 OpenAI 客户端，填入以下标准参数：</li>
+        <li>标签页 2：打开任意纯前端 OpenAI 兼容客户端，填入以下标准参数：</li>
       </ol>
-      <pre>Base URL: https://aistudiobridge.invalid/v1   （兼容旧占位 https://bridge.local/v1）
+      <pre>Base URL: https://aistudiobridge.invalid/v1
 API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
 支持路由: GET /v1/models · POST /v1/chat/completions（流式 SSE / 非流式 JSON / AbortSignal）</pre>
     </section>
@@ -205,7 +205,7 @@ API Key : 占位值或自定义 256-bit Bearer Token（如 asb_...）
     </section>
   </main>
 
-  <footer>AIStudioBridge (v${pkg.version}) · MIT License · 与 web clients 完全独立</footer>
+  <footer>AIStudioBridge (v${pkg.version}) · AGPL-3.0-only · 与宿主前端完全独立解耦</footer>
 </body>
 </html>
 `;

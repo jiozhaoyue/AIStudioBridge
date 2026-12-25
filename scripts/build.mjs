@@ -41,6 +41,8 @@ const userscriptBanner = `// ==UserScript==
 // @run-at       document-start
 // ==/UserScript==`;
 
+const defineVersion = { __ASB_VERSION__: JSON.stringify(pkg.version) };
+
 await Promise.all([
   esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'entries', 'userscript.ts')],
@@ -48,6 +50,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     banner: { js: userscriptBanner },
     outfile: path.join(distDir, 'AIStudioBridge.user.js'),
   }),
@@ -57,6 +60,7 @@ await Promise.all([
     format: 'esm',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distMv3, 'background.js'),
   }),
   esbuild.build({
@@ -65,6 +69,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distMv3, 'aistudio-main.js'),
   }),
   esbuild.build({
@@ -73,6 +78,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distMv3, 'content-aistudio.js'),
   }),
   esbuild.build({
@@ -81,6 +87,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distMv3, 'page-proxy.js'),
   }),
   esbuild.build({
@@ -89,6 +96,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distMv3, 'content-client.js'),
   }),
   esbuild.build({
@@ -97,6 +105,7 @@ await Promise.all([
     format: 'iife',
     target: 'es2022',
     minify: true,
+    define: defineVersion,
     outfile: path.join(distDir, 'asb-aistudio-core.js'),
   }),
   esbuild.build({
@@ -104,6 +113,7 @@ await Promise.all([
     bundle: true,
     format: 'esm',
     target: 'es2022',
+    define: defineVersion,
     outfile: path.join(distTh, 'asb-connector.js'),
   }),
   esbuild.build({
@@ -111,6 +121,7 @@ await Promise.all([
     bundle: true,
     format: 'esm',
     target: 'es2022',
+    define: defineVersion,
     outfile: path.join(distStExt, 'index.js'),
   }),
 ]);

@@ -14,6 +14,8 @@ declare const GM_openInTab:
   | ((url: string, options?: { active?: boolean; insert?: boolean }) => void)
   | undefined;
 
+declare const __ASB_VERSION__: string | undefined;
+const ASB_VERSION = typeof __ASB_VERSION__ !== 'undefined' ? __ASB_VERSION__ : 'dev';
 const AISTUDIO_URL = 'https://aistudio.google.com/';
 
 const isAIStudio =
@@ -41,7 +43,7 @@ if (isAIStudio) {
   const hostWindow = typeof unsafeWindow !== 'undefined' ? unsafeWindow : (globalThis as Record<string, unknown>);
   hostWindow.__AISTUDIO_BRIDGE_HOST__ = {
     active: true,
-    version: '0.0.1',
+    version: ASB_VERSION,
     getKeepAliveStatus: () => keepAlive.getStatus(),
   };
 } else {
@@ -184,7 +186,7 @@ if (isAIStudio) {
     typeof unsafeWindow !== 'undefined'
       ? (unsafeWindow as unknown as Window & typeof globalThis & Record<string, unknown>)
       : (globalThis as unknown as Window & typeof globalThis & Record<string, unknown>);
-  const bridge = createMainWorldBridgeProxy(pageWin, '0.0.1');
+  const bridge = createMainWorldBridgeProxy(pageWin, ASB_VERSION);
   installOpenAIFetchInterceptor(bridge, pageWin);
   pageWin.__AISTUDIO_BRIDGE__ = bridge;
 }
