@@ -5,7 +5,7 @@
 零本地进程、浏览器原生跨标签页中继器：将已登录的 [Google AI Studio](https://aistudio.google.com/) 会话配额通过 **标准 OpenAI HTTP `fetch` 拦截契约**（`document_start` + `world: "MAIN"`）桥接给任意纯前端 Web 客户端（无需代理服务器，也不使用 iframe 覆盖 AI Studio 界面）。
 
 > **重要提醒（web clients 必读）**
-> 想要配合 **AIStudioBridge（ASB）** 使用 **[any compatible web client](https://github.com/jiozhaoyue/any compatible web client)** 或 **[compatible web clients](https://github.com/Lianues/compatible web clients)**，**必须通过纯前端 + 真实浏览器运行**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
+> 想要配合 **AIStudioBridge（ASB）** 使用 **[PureLuker](https://github.com/jiozhaoyue/PureLuker)** 或其他纯前端 Web 客户端，**必须通过纯前端 + 真实浏览器运行**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
 > **桌面版（Tauri / Electron）与 Android APK 的 WebView 无法安装 Chrome/Edge/Tampermonkey 扩展，ASB 对桌面版和 APK 无效。**
 
 - **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/

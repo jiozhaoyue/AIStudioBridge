@@ -20,7 +20,7 @@ export type ConnectorChannel = 'host-webview' | 'browser-ext' | 'http-relay';
 
 const ASB_WV_ID = 'asb_aistudio';
 const AI_STUDIO_URL = 'https://aistudio.google.com/prompts/new_chat';
-const CORE_SCRIPT_DEFAULT_URL = 'https://cdn.jsdelivr.net/gh/jiozhaoyue/AIStudioBridge@main/dist/asb-aistudio-core.js';
+const CORE_SCRIPT_DEFAULT_URL = 'https://github.com/jiozhaoyue/AIStudioBridge/releases/latest/download/asb-aistudio-core.js';
 
 const store = new AsbPersistentStore();
 const cloudSync = new AsbCloudSync();
@@ -31,7 +31,7 @@ export function detectBestChannel(preferred: AsbSettings['preferredChannel'] = '
   if (g.__HOST_BRIDGE__?.webview?.isSupported?.() && g.__HOST_BRIDGE__?.webview?.isEnabled?.()) {
     return 'host-webview';
   }
-  if (g.__AISTUDIO_BRIDGE_ACTIVE__ || g.__ASB_PAGE_BRIDGE__) {
+  if (g.__AISTUDIO_BRIDGE__ || g.__AISTUDIO_BRIDGE_ACTIVE__ || g.__ASB_PAGE_BRIDGE__) {
     return 'browser-ext';
   }
   return 'http-relay';
@@ -88,10 +88,194 @@ export async function ensureHostWebViewCore(coreCodeOrUrl = CORE_SCRIPT_DEFAULT_
   const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
   if (!wv?.isEnabled?.()) throw new Error('Host WebView capability is disabled');
   await wv.open(ASB_WV_ID, AI_STUDIO_URL, { visible: false, userAgentMode: 'chrome', idleTimeoutMs: 10 * 60 * 1000 });
-  const loader = /^https?:\/\//i.test(coreCodeOrUrl)
-    ? `if (!window.__ASB_CORE__) { fetch(${JSON.stringify(coreCodeOrUrl)}).then(r=>r.text()).then(c=>eval(c)); }`
-    : coreCodeOrUrl;
-  await wv.injectScript(ASB_WV_ID, loader);
+  // Wait briefly for navigation commit before checking/injecting core
+  await new Promise((r) => setTimeout(r, 800));
+  if (/^https?:\/\//i.test(coreCodeOrUrl)) {
+    // Prefer host-side fetch (bypasses AI Studio page CSP) and inject raw JS directly
+    let code: string | null = null;
+    try {
+      const hostFetch = (globalThis as any).__HOST_BRIDGE__?.fetch || globalThis.fetch;
+      const res = await hostFetch(coreCodeOrUrl);
+      if (res?.ok) code = await res.text();
+    } catch {
+      code = null;
+    }
+    if (code) {
+      await wv.injectScript(ASB_WV_ID, `if (!window.__ASB_CORE__) {\n${code}\n}`);
+      return;
+    }
+    const loader = `if (!window.__ASB_CORE__) { fetch(${JSON.stringify(coreCodeOrUrl)}).then(r=>r.text()).then(c=>{ var s=document.createElement('script'); s.textContent=c; document.documentElement.appendChild(s); }); }`;
+    await wv.injectScript(ASB_WV_ID, loader);
+  } else {
+    await wv.injectScript(ASB_WV_ID, coreCodeOrUrl);
+  }
+}
+
+let wvFetchInterceptorInstalled = false;
+
+export function installHostWebViewFetchInterceptor(): void {
+  if (wvFetchInterceptorInstalled || typeof globalThis.fetch !== 'function') return;
+  wvFetchInterceptorInstalled = true;
+  const origFetch = globalThis.fetch.bind(globalThis);
+  const isBridgeUrl = (u: string) =>
+    /^https?:\/\/(?:aistudiobridge\.invalid|bridge\.local)\/v1\//i.test(u);
+
+  globalThis.fetch = async function asbHostWvFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const g = globalThis as any;
+    const wv = g.__HOST_BRIDGE__?.webview;
+    if (
+      !isBridgeUrl(urlStr) ||
+      !wv?.isSupported?.() ||
+      !wv?.isEnabled?.() ||
+      g.__AISTUDIO_BRIDGE__
+    ) {
+      return origFetch(input, init);
+    }
+
+    await ensureHostWebViewCore().catch(() => {});
+    const reqId = createRequestId();
+    const pathname = new URL(urlStr).pathname;
+
+    if (pathname.endsWith('/models')) {
+      return new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          off();
+          reject(new Error('Multi-WebView /v1/models timed out'));
+        }, 20_000);
+        const off = wv.onMessage(ASB_WV_ID, (msg: any) => {
+          if (msg?.id !== reqId) return;
+          clearTimeout(timer);
+          off();
+          if (msg.type === MSG_TYPE.DONE) {
+            const list = Array.isArray(msg.data)
+              ? msg.data.map((m: any) => ({
+                  id: String(m?.id || m).replace(/^models\//, ''),
+                  object: 'model',
+                  owned_by: 'google-aistudio',
+                }))
+              : [];
+            resolve(new Response(JSON.stringify({ object: 'list', data: list }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }));
+          } else {
+            resolve(new Response(JSON.stringify({ error: { message: msg.error || 'Models error' } }), {
+              status: 502,
+              headers: { 'Content-Type': 'application/json' },
+            }));
+          }
+        });
+        void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.LIST_MODELS, id: reqId });
+      });
+    }
+
+    if (pathname.endsWith('/chat/completions')) {
+      let body: Record<string, any> = {};
+      try {
+        const raw = typeof init?.body === 'string' ? init.body : '';
+        body = raw ? JSON.parse(raw) : {};
+      } catch {}
+      const isStream = Boolean(body.stream);
+      const model = String(body.model || 'gemini-2.5-pro');
+      const created = Math.floor(Date.now() / 1000);
+
+      if (isStream) {
+        const encoder = new TextEncoder();
+        let off: (() => void) | null = null;
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            off = wv.onMessage(ASB_WV_ID, (msg: any) => {
+              if (msg?.id !== reqId) return;
+              if (msg.type === MSG_TYPE.CHUNK) {
+                const delta: Record<string, unknown> = {};
+                if (msg.delta) delta.content = msg.delta;
+                if (msg.reasoning) delta.reasoning_content = msg.reasoning;
+                if (msg.toolCall) {
+                  delta.tool_calls = [{
+                    index: msg.toolCall.index ?? 0,
+                    id: msg.toolCall.id,
+                    type: 'function',
+                    function: { name: msg.toolCall.name, arguments: msg.toolCall.arguments || '{}' },
+                  }];
+                }
+                const chunk = {
+                  id: reqId,
+                  object: 'chat.completion.chunk',
+                  created,
+                  model,
+                  choices: [{ index: 0, delta, finish_reason: msg.finishReason || null }],
+                  ...(msg.usage ? { usage: {
+                    prompt_tokens: msg.usage.promptTokens ?? 0,
+                    completion_tokens: msg.usage.completionTokens ?? 0,
+                    total_tokens: msg.usage.totalTokens ?? 0,
+                  } } : {}),
+                };
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+              } else if (msg.type === MSG_TYPE.DONE) {
+                off?.();
+                controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+                controller.close();
+              } else if (msg.type === MSG_TYPE.ERROR) {
+                off?.();
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: { message: msg.error } })}\n\n`));
+                controller.close();
+              }
+            });
+            init?.signal?.addEventListener('abort', () => {
+              off?.();
+              void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.ABORT, id: reqId });
+              try { controller.close(); } catch {}
+            }, { once: true });
+            void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.REQUEST, id: reqId, payload: body });
+          },
+          cancel() {
+            off?.();
+            void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.ABORT, id: reqId });
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' },
+        });
+      }
+
+      return new Promise<Response>((resolve) => {
+        let accText = '';
+        let usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+        const off = wv.onMessage(ASB_WV_ID, (msg: any) => {
+          if (msg?.id !== reqId) return;
+          if (msg.type === MSG_TYPE.CHUNK) {
+            if (msg.delta) accText += msg.delta;
+            if (msg.usage) usage = msg.usage;
+          } else if (msg.type === MSG_TYPE.DONE) {
+            off();
+            resolve(new Response(JSON.stringify({
+              id: reqId,
+              object: 'chat.completion',
+              created,
+              model,
+              choices: [{ index: 0, message: { role: 'assistant', content: accText }, finish_reason: 'stop' }],
+              usage: {
+                prompt_tokens: usage.promptTokens,
+                completion_tokens: usage.completionTokens,
+                total_tokens: usage.totalTokens,
+              },
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+          } else if (msg.type === MSG_TYPE.ERROR) {
+            off();
+            resolve(new Response(JSON.stringify({ error: { message: msg.error || 'WebView error' } }), {
+              status: 502,
+              headers: { 'Content-Type': 'application/json' },
+            }));
+          }
+        });
+        void wv.postMessage(ASB_WV_ID, { type: MSG_TYPE.REQUEST, id: reqId, payload: body });
+      });
+    }
+
+    return origFetch(input, init);
+  };
 }
 
 export async function queryQuotaViaWv(timeoutMs = 15_000): Promise<ModelQuotaReport> {
@@ -268,12 +452,14 @@ const connectorApi = {
   detectBestChannel,
   probeChannel,
   ensureHostWebViewCore,
+  installHostWebViewFetchInterceptor,
   queryQuotaViaWv,
   syncModelsToTavernOpenAI,
   mountConnectorUi,
 };
 
 (globalThis as any).__ASB_CONNECTOR__ = connectorApi;
+installHostWebViewFetchInterceptor();
 if (typeof document !== 'undefined') {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => void mountConnectorUi());

@@ -1,6 +1,6 @@
 {
   "name": "aistudio-bridge",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0-rc.2",
   "private": true,
   "type": "module",
   "description": "Zero-backend browser-native cross-tab bridge relaying Google AI Studio sessions via standard OpenAI fetch interception. | 零本地进程、浏览器原生跨标签页中继器，通过标准 OpenAI fetch 拦截桥接 Google AI Studio 会话。",

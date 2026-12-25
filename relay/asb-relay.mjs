@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -93,7 +94,7 @@ function encodeWsFrame(text) {
   return Buffer.concat([header, payload]);
 }
 
-function parseWsFrames(buffer, onText, onClose) {
+function parseWsFrames(buffer, onText, onClose, onPing) {
   let offset = 0;
   while (offset + 2 <= buffer.length) {
     const b0 = buffer[offset];
@@ -124,6 +125,13 @@ function parseWsFrames(buffer, onText, onClose) {
     if (opcode === 0x8) {
       onClose();
       return Buffer.alloc(0);
+    }
+    if (opcode === 0x9) {
+      onPing?.(payload);
+      continue;
+    }
+    if (opcode === 0xa) {
+      continue;
     }
     if (opcode === 0x1) {
       onText(payload.toString('utf8'));
@@ -211,9 +219,9 @@ export function createAsbRelayServer(options = {}) {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const pathname = urlObj.pathname;
 
-    if (pathname === '/health') {
+    if (pathname === '/health' || pathname === '/v1/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, peerConnected: Boolean(activeSocket && !activeSocket.destroyed) }));
+      res.end(JSON.stringify({ ok: true, service: 'asb-relay', version: '1', peerConnected: Boolean(activeSocket && !activeSocket.destroyed) }));
       return;
     }
 
@@ -273,6 +281,12 @@ export function createAsbRelayServer(options = {}) {
       let accText = '';
       let lastUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
 
+      if (!activeSocket || activeSocket.destroyed) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'No AIStudioBridge browser peer connected on /ws' } }));
+        return;
+      }
+
       if (isStream) {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -287,12 +301,24 @@ export function createAsbRelayServer(options = {}) {
             if (msg.usage) lastUsage = msg.usage;
             if (msg.delta) accText += msg.delta;
             if (isStream) {
+              const delta = {
+                ...(msg.delta ? { content: msg.delta } : {}),
+                ...(msg.reasoning ? { reasoning_content: msg.reasoning } : {}),
+                ...(msg.toolCall ? {
+                  tool_calls: [{
+                    index: msg.toolCall.index ?? 0,
+                    id: msg.toolCall.id,
+                    type: 'function',
+                    function: { name: msg.toolCall.name, arguments: msg.toolCall.arguments || '{}' },
+                  }],
+                } : {}),
+              };
               const chunk = {
                 id,
                 object: 'chat.completion.chunk',
                 created,
                 model,
-                choices: [{ index: 0, delta: { ...(msg.delta ? { content: msg.delta } : {}), ...(msg.reasoning ? { reasoning_content: msg.reasoning } : {}) }, finish_reason: msg.finishReason || null }],
+                choices: [{ index: 0, delta, finish_reason: msg.finishReason || null }],
               };
               res.write(`data: ${JSON.stringify(chunk)}\n\n`);
             }
@@ -394,6 +420,12 @@ export function createAsbRelayServer(options = {}) {
           if (activeSocket === socket) activeSocket = null;
           socket.end();
         },
+        (pingPayload) => {
+          if (!socket.destroyed) {
+            const len = Math.min(pingPayload.length, 125);
+            socket.write(Buffer.concat([Buffer.from([0x8a, len]), pingPayload.subarray(0, len)]));
+          }
+        },
       );
     });
 
@@ -420,7 +452,7 @@ export function createAsbRelayServer(options = {}) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const srv = createAsbRelayServer();
   srv.start().then(({ host, port }) => {
     console.log(`[asb-relay] Listening on http://${host}:${port}/v1 and ws://${host}:${port}/ws`);

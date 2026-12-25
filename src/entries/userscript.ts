@@ -29,7 +29,6 @@ if (typeof GM_registerMenuCommand === 'function') {
     }
   };
   GM_registerMenuCommand('Open Google AI Studio (New Tab)', () => openTab(AISTUDIO_URL));
-  GM_registerMenuCommand('Open Google AI Studio (New Tab)', () => openTab(AISTUDIO_URL));
 }
 
 if (isAIStudio) {

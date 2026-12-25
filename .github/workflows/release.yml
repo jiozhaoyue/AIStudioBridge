@@ -49,19 +49,20 @@ jobs:
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run verify
-      - name: Package MV3 extension zip & generate SHA256SUMS.txt
+      - name: Package MV3 & ST extension zips + generate SHA256SUMS.txt
         run: |
-          cd dist/mv3
-          zip -rq ../AIStudioBridge-mv3.zip .
-          cd ..
-          sha256sum AIStudioBridge.user.js AIStudioBridge-mv3.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          (cd dist/mv3 && zip -rq ../AIStudioBridge-mv3.zip .)
+          (cd dist/st-extension && zip -rq ../AIStudioBridge-st-extension.zip .)
+          (cd dist && sha256sum AIStudioBridge.user.js AIStudioBridge-mv3.zip AIStudioBridge-st-extension.zip asb-aistudio-core.js tavern-helper/asb-connector.js > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
       - name: Attest build provenance (SLSA / Sigstore)
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             dist/AIStudioBridge.user.js
             dist/AIStudioBridge-mv3.zip
+            dist/AIStudioBridge-st-extension.zip
+            dist/asb-aistudio-core.js
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,21 +72,23 @@ jobs:
           NOTES=$(cat <<EOF
           ## AIStudioBridge ${TAG}
 
-          > **重要提醒（web clients）**
-          > 配合 **any compatible web client** 或 **compatible web clients** 使用时，**必须运行在纯前端 + 真实浏览器中**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
-          > **桌面版（Tauri / Electron）与 Android APK 的 WebView 无法加载浏览器扩展，ASB 对桌面版和 APK 无效。**
+          > **重要提醒**
+          > 配合 **PureLuker** 或其他纯前端 Web 客户端时，浏览器扩展/油猴脚本需在真实浏览器中运行；薄壳 App 请配合 `asb-aistudio-core.js` 与 `AIStudioBridge-st-extension.zip` 或局域网 `asb-relay.mjs`。
 
           ### 安装产物
           - **Tampermonkey / Violentmonkey**：\`AIStudioBridge.user.js\`
           - **Chrome / Edge MV3 扩展**：\`AIStudioBridge-mv3.zip\`（解压后在开发者模式加载）
+          - **原生酒馆扩展连接器**：\`AIStudioBridge-st-extension.zip\`
+          - **MV3-free Core（多 WebView 注入）**：\`asb-aistudio-core.js\`
+          - **TavernHelper 连接器**：\`asb-connector.js\`
           - **校验清单**：\`SHA256SUMS.txt\`（支持 \`sha256sum -c SHA256SUMS.txt\` 与 \`gh attestation verify <file> --repo jiozhaoyue/AIStudioBridge\`）
           EOF
           )
           FLAGS=""
           if [ "$PRE" = "true" ]; then FLAGS="--prerelease"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/AIStudioBridge-st-extension.zip dist/asb-aistudio-core.js dist/tavern-helper/asb-connector.js dist/SHA256SUMS.txt --clobber
             gh release edit "$TAG" $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
           else
-            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/SHA256SUMS.txt $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
+            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/AIStudioBridge-st-extension.zip dist/asb-aistudio-core.js dist/tavern-helper/asb-connector.js dist/SHA256SUMS.txt $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
           fi
