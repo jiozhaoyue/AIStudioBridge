@@ -558,7 +558,7 @@ export function installOpenAIFetchInterceptor(
   const nativeFetch = origFetch.bind(targetWindow);
   const baseUrls = (options.baseUrls?.length
     ? options.baseUrls
-    : [DEFAULT_BRIDGE_BASE_URL, 'https://bridge.local/v1']
+    : [DEFAULT_BRIDGE_BASE_URL]
   ).map((u) => u.replace(/\/+$/, ''));
   const origins = Array.from(
     new Set(

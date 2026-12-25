@@ -59,8 +59,8 @@ describe('AIStudioBridge standard OpenAI fetch interceptor & key generator', () 
     expect(jsonRes.status).toBe(200);
     expect(((await jsonRes.json()) as { choices: Array<{ message: { content: string } }> }).choices[0].message.content).toBe('hi');
 
-    // 3. Stream SSE on legacy bridge.local alias
-    const sseRes = await win.fetch('https://bridge.local/v1/chat/completions', {
+    // 3. Stream SSE on standard bridge domain
+    const sseRes = await win.fetch('https://aistudiobridge.invalid/v1/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: 'gemini-2.5-flash', stream: true, messages: [{ role: 'user', content: 'ping' }] }),

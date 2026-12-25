@@ -219,7 +219,7 @@ export function createAsbRelayServer(options = {}) {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const pathname = urlObj.pathname;
 
-    if (pathname === '/health' || pathname === '/v1/health') {
+    if (pathname === '/v1/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, service: 'asb-relay', version: '1', peerConnected: Boolean(activeSocket && !activeSocket.destroyed) }));
       return;

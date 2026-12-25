@@ -173,7 +173,7 @@ describe('ASB persistent quota, usage tracking & cloud sync', () => {
     });
 
     try {
-      const health = await (await fetch(`http://127.0.0.1:${port}/health`)).json();
+      const health = await (await fetch(`http://127.0.0.1:${port}/v1/health`)).json();
       expect(health.ok).toBe(true);
       expect(health.peerConnected).toBe(true);
 

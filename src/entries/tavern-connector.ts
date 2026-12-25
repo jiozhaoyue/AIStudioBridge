@@ -31,7 +31,7 @@ export function detectBestChannel(preferred: AsbSettings['preferredChannel'] = '
   if (g.__HOST_BRIDGE__?.webview?.isSupported?.() && g.__HOST_BRIDGE__?.webview?.isEnabled?.()) {
     return 'host-webview';
   }
-  if (g.__AISTUDIO_BRIDGE__ || g.__AISTUDIO_BRIDGE_ACTIVE__ || g.__ASB_PAGE_BRIDGE__) {
+  if (g.__AISTUDIO_BRIDGE__) {
     return 'browser-ext';
   }
   return 'http-relay';
@@ -118,7 +118,7 @@ export function installHostWebViewFetchInterceptor(): void {
   wvFetchInterceptorInstalled = true;
   const origFetch = globalThis.fetch.bind(globalThis);
   const isBridgeUrl = (u: string) =>
-    /^https?:\/\/(?:aistudiobridge\.invalid|bridge\.local)\/v1\//i.test(u);
+    /^https?:\/\/aistudiobridge\.invalid\/v1\//i.test(u);
 
   globalThis.fetch = async function asbHostWvFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
