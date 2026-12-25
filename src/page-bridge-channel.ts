@@ -47,7 +47,7 @@ export interface MainWorldBridgeApi {
 /**
  * Installs `window.__AISTUDIO_BRIDGE__` in the page's MAIN world.
  * Communicates with the ISOLATED extension world or Tampermonkey sandbox via
- * `window.postMessage` so PureLuker / PureTavern / any static OpenAI, Anthropic, or Gemini
+ * `window.postMessage` so any web client or static OpenAI, Anthropic, or Gemini
  * web client can route requests through AIStudioBridge with zero proprietary globals.
  */
 export function createMainWorldBridgeProxy(

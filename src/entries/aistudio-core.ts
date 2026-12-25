@@ -1,6 +1,6 @@
 /**
  * MV3-free AI Studio Pure Page Core (`dist/asb-aistudio-core.js`).
- * Zero `chrome.*` dependencies; injectable into any WebView (PureLuker Multi-WebView)
+ * Zero `chrome.*` dependencies; injectable into any isolated WebView or userscript runtime
  * or Tampermonkey userscript on `https://aistudio.google.com/*`.
  */
 import { MSG_TYPE, parseBridgeMessage, type BridgeMessage } from '../protocol.js';
@@ -125,15 +125,15 @@ async function handleBridgeMessage(rawMsg: unknown, emit: (msg: unknown) => void
   }
 }
 
-// Auto-bind to PureLuker Multi-WebView host channel when running inside a secondary WebView
+// Auto-bind to neutral host WebView channel when running inside an isolated WebView
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('pureluker-wv-host-message', (ev: Event) => {
+  window.addEventListener('host-webview-message', (ev: Event) => {
     const raw = (ev as CustomEvent)?.detail;
     let parsed = raw;
     if (typeof raw === 'string') {
       try { parsed = JSON.parse(raw); } catch {}
     }
-    const postToHost = (globalThis as any).__PURELUKER_WV_POST_TO_HOST__;
+    const postToHost = (globalThis as any).__HOST_WEBVIEW_POST__;
     if (typeof postToHost === 'function') {
       void handleBridgeMessage(parsed, (out) => postToHost(JSON.stringify(out)));
     }

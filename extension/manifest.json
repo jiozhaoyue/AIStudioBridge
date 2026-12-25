@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AIStudioBridge",
   "version": "0.1.0",
-  "description": "Zero-process cross-tab relay bridging aistudio.google.com session quota to PureLuker without overlaying AI Studio.",
+  "description": "Zero-process cross-tab relay bridging aistudio.google.com session quota to OpenAI/Anthropic/Gemini web clients without overlaying AI Studio.",
   "permissions": [
     "tabs",
     "storage",
@@ -13,7 +13,7 @@
     "https://alkalimakersuite-pa.clients6.google.com/*"
   ],
   "action": {
-    "default_title": "Open PureLuker (AIStudioBridge)"
+    "default_title": "Open AI Studio (AIStudioBridge)"
   },
   "background": {
     "service_worker": "background.js",
@@ -71,7 +71,7 @@
   ],
   "browser_specific_settings": {
     "gecko": {
-      "id": "aistudio-bridge@pureluker.local",
+      "id": "aistudio-bridge@local",
       "strict_min_version": "128.0"
     }
   },

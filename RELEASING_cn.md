@@ -30,4 +30,4 @@ git tag -a v0.1.0 -m "AIStudioBridge v0.1.0"
 git push origin v0.1.0
 ```
 
-> **重要提醒**：配合 **PureLuker** 或 **PureTavern** 使用时，必须在 **纯前端 + 真实浏览器** 中运行（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。桌面版（Tauri/Electron）与 Android APK 的 WebView 无法安装浏览器扩展，ASB 对桌面版和 APK 无效。
+> **重要提醒**：配合 **any compatible web client** 或 **compatible web clients** 使用时，必须在 **纯前端 + 真实浏览器** 中运行（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。桌面版（Tauri/Electron）与 Android APK 的 WebView 无法安装浏览器扩展，ASB 对桌面版和 APK 无效。

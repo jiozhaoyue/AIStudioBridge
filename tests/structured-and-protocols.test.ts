@@ -31,7 +31,7 @@ import {
 function createMockWindow() {
   const listeners = new Set<(ev: MessageEvent) => void>();
   const win = {
-    location: { href: 'https://jiozhaoyue.github.io/PureLuker/' },
+    location: { href: 'https://client.example.com/' },
     fetch: (async () => new Response('passthrough', { status: 200 })) as typeof fetch,
     addEventListener(type: string, cb: (ev: MessageEvent) => void) {
       if (type === 'message') listeners.add(cb);

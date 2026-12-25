@@ -6,8 +6,8 @@
 >
 > 零本地进程、浏览器原生跨标签页中继器：通过标准 OpenAI HTTP `fetch` 拦截契约将已登录的 Google AI Studio 会话桥接给任意纯前端 Web 客户端（无需本地代理进程，不覆盖 AI Studio 界面）。
 
-> **Important (PureLuker / PureTavern Users)**
-> To use AIStudioBridge with **[PureLuker](https://github.com/jiozhaoyue/PureLuker)** or **[PureTavern](https://github.com/Lianues/PureTavern)**, run the web app in a **real browser** (local static server, Single-File HTML over HTTP, Docker static edition, GitHub Pages, or Cloudflare Pages). Desktop/mobile WebViews cannot load browser extensions.
+> **Important (web clients Users)**
+> To use AIStudioBridge with **[any compatible web client](https://github.com/jiozhaoyue/any compatible web client)** or **[compatible web clients](https://github.com/Lianues/compatible web clients)**, run the web app in a **real browser** (local static server, Single-File HTML over HTTP, Docker static edition, GitHub Pages, or Cloudflare Pages). Desktop/mobile WebViews cannot load browser extensions.
 
 - **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/ ([中文文档站](https://jiozhaoyue.github.io/AIStudioBridge/index_cn.html))
 - **Releases**: https://github.com/jiozhaoyue/AIStudioBridge/releases
@@ -22,7 +22,7 @@
      npm run verify
      ```
 2. **Tab 1**: Open and sign in to <https://aistudio.google.com/prompts/new_chat>.
-3. **Tab 2**: Open PureLuker / PureTavern / any OpenAI-compatible web client:
+3. **Tab 2**: Open web clients / any OpenAI-compatible web client:
    - **Base URL**: `https://aistudiobridge.invalid/v1` (RFC 2606 reserved domain, never leaves your browser; also accepts `https://bridge.local/v1`)
    - **API Key**: Any non-empty placeholder, or a 256-bit `asb_...` token from `generateBridgeKey()`.
 

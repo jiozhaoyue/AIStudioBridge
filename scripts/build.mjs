@@ -22,7 +22,7 @@ const userscriptBanner = `// ==UserScript==
 // @name         AIStudioBridge
 // @namespace    https://github.com/${REPO_SLUG}
 // @version      ${pkg.version}
-// @description  Zero-process cross-tab AI Studio quota relay for PureLuker (no iframe overlay)
+// @description  Zero-process cross-tab AI Studio quota relay for standard OpenAI/Anthropic/Gemini web clients
 // @match        https://aistudio.google.com/*
 // @match        https://*.github.io/*
 // @match        https://*.pages.dev/*

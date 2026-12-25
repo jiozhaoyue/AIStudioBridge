@@ -4,8 +4,8 @@
 
 零本地进程、浏览器原生跨标签页中继器：将已登录的 [Google AI Studio](https://aistudio.google.com/) 会话配额通过 **标准 OpenAI HTTP `fetch` 拦截契约**（`document_start` + `world: "MAIN"`）桥接给任意纯前端 Web 客户端（无需代理服务器，也不使用 iframe 覆盖 AI Studio 界面）。
 
-> **重要提醒（PureLuker / PureTavern 必读）**
-> 想要配合 **AIStudioBridge（ASB）** 使用 **[PureLuker](https://github.com/jiozhaoyue/PureLuker)** 或 **[PureTavern](https://github.com/Lianues/PureTavern)**，**必须通过纯前端 + 真实浏览器运行**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
+> **重要提醒（web clients 必读）**
+> 想要配合 **AIStudioBridge（ASB）** 使用 **[any compatible web client](https://github.com/jiozhaoyue/any compatible web client)** 或 **[compatible web clients](https://github.com/Lianues/compatible web clients)**，**必须通过纯前端 + 真实浏览器运行**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
 > **桌面版（Tauri / Electron）与 Android APK 的 WebView 无法安装 Chrome/Edge/Tampermonkey 扩展，ASB 对桌面版和 APK 无效。**
 
 - **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/
@@ -22,7 +22,7 @@
      npm run verify
      ```
 2. **标签页 1**：打开并登录 <https://aistudio.google.com/>（保持开启，不会被覆盖）。
-3. **标签页 2**：打开 **PureLuker** / **PureTavern** / 任意纯前端 OpenAI 兼容网页应用：
+3. **标签页 2**：打开 **any compatible web client** / **compatible web clients** / 任意纯前端 OpenAI 兼容网页应用：
    - **Base URL**：`https://aistudiobridge.invalid/v1`（RFC 2606 保留域，永不发向公网；兼容 `https://bridge.local/v1`）
    - **API Key**：默认任意占位值，亦可使用 `generateBridgeKey()` 生成的 256-bit `asb_...` 令牌进行路由隔离。
 

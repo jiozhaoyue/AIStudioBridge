@@ -1,13 +1,13 @@
 import { MV3BridgeHub } from '../bus-mv3.js';
 
-const PURELUKER_URL = 'https://jiozhaoyue.github.io/PureLuker/';
+const AISTUDIO_URL = 'https://aistudio.google.com/';
 const KEEPALIVE_ALARM = 'aistudio-bridge-sw-keepalive';
 
 const hub = new MV3BridgeHub();
 hub.attachRuntime(chrome.runtime);
 
 chrome.action?.onClicked.addListener(() => {
-  chrome.tabs.create({ url: PURELUKER_URL });
+  chrome.tabs.create({ url: AISTUDIO_URL });
 });
 
 // Keep MV3 Service Worker alive via periodic alarm so connected ports don't stall

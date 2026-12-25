@@ -14,7 +14,6 @@ declare const GM_openInTab:
   | ((url: string, options?: { active?: boolean; insert?: boolean }) => void)
   | undefined;
 
-const PURELUKER_URL = 'https://jiozhaoyue.github.io/PureLuker/';
 const AISTUDIO_URL = 'https://aistudio.google.com/';
 
 const isAIStudio =
@@ -29,7 +28,7 @@ if (typeof GM_registerMenuCommand === 'function') {
       window.open(url, '_blank', 'noopener');
     }
   };
-  GM_registerMenuCommand('Open PureLuker (New Tab)', () => openTab(PURELUKER_URL));
+  GM_registerMenuCommand('Open Google AI Studio (New Tab)', () => openTab(AISTUDIO_URL));
   GM_registerMenuCommand('Open Google AI Studio (New Tab)', () => openTab(AISTUDIO_URL));
 }
 

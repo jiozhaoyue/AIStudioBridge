@@ -4,9 +4,9 @@
  * and a standard SillyTavern UI extension — zero changes to any Tavern core.
  *
  * Auto-adapts 3 channels:
- * 1. PureLuker App (`window.__PURELUKER_WV__`) — on-demand secondary AI Studio WebView + core injection
- * 2. Real Browser (PL / PT / ST / Luker Web & Single-File HTML) — cross-tab MV3/Userscript ASB
- * 3. Third-Party Shells (Luker APK / TauriTavern / ST-Ctrl / Desktop ST) — OpenAI HTTP Relay (`127.0.0.1:<port>/v1`)
+ * 1. Host WebView (`window.__HOST_BRIDGE__.webview`) — on-demand isolated AI Studio WebView + core injection
+ * 2. Real Browser (Web / Single-File HTML) — cross-tab MV3/Userscript bridge
+ * 3. Standalone HTTP Clients — OpenAI-compatible HTTP Relay (`127.0.0.1:<port>/v1`)
  */
 import { createRequestId, DEFAULT_BRIDGE_BASE_URL, MSG_TYPE } from '../protocol.js';
 import {
@@ -16,7 +16,7 @@ import {
   type ModelQuotaReport,
 } from '../quota-and-sync.js';
 
-export type ConnectorChannel = 'pureluker-wv' | 'browser-ext' | 'http-relay';
+export type ConnectorChannel = 'host-webview' | 'browser-ext' | 'http-relay';
 
 const ASB_WV_ID = 'asb_aistudio';
 const AI_STUDIO_URL = 'https://aistudio.google.com/prompts/new_chat';
@@ -28,8 +28,8 @@ const cloudSync = new AsbCloudSync();
 export function detectBestChannel(preferred: AsbSettings['preferredChannel'] = 'auto'): ConnectorChannel {
   const g = globalThis as any;
   if (preferred !== 'auto') return preferred;
-  if (g.__PURELUKER_WV__?.isSupported?.() && g.__PURELUKER_WV__?.isEnabled?.()) {
-    return 'pureluker-wv';
+  if (g.__HOST_BRIDGE__?.webview?.isSupported?.() && g.__HOST_BRIDGE__?.webview?.isEnabled?.()) {
+    return 'host-webview';
   }
   if (g.__AISTUDIO_BRIDGE_ACTIVE__ || g.__ASB_PAGE_BRIDGE__) {
     return 'browser-ext';
@@ -44,12 +44,12 @@ export async function probeChannel(settings: AsbSettings): Promise<{
   quota?: ModelQuotaReport;
 }> {
   const ch = detectBestChannel(settings.preferredChannel);
-  if (ch === 'pureluker-wv') {
-    const wv = (globalThis as any).__PURELUKER_WV__;
+  if (ch === 'host-webview') {
+    const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
     if (!wv?.isEnabled?.()) {
-      return { ok: false, channel: ch, detail: 'PureLuker Multi-WebView 未启用' };
+      return { ok: false, channel: ch, detail: '宿主多 WebView 能力未启用' };
     }
-    return { ok: true, channel: ch, detail: 'PureLuker Multi-WebView 原语已就绪' };
+    return { ok: true, channel: ch, detail: '宿主多 WebView 原语已就绪' };
   }
 
   if (ch === 'browser-ext') {
@@ -84,9 +84,9 @@ export async function probeChannel(settings: AsbSettings): Promise<{
   }
 }
 
-export async function ensurePureLukerWvCore(coreCodeOrUrl = CORE_SCRIPT_DEFAULT_URL): Promise<void> {
-  const wv = (globalThis as any).__PURELUKER_WV__;
-  if (!wv?.isEnabled?.()) throw new Error('PureLuker Multi-WebView is disabled');
+export async function ensureHostWebViewCore(coreCodeOrUrl = CORE_SCRIPT_DEFAULT_URL): Promise<void> {
+  const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
+  if (!wv?.isEnabled?.()) throw new Error('Host WebView capability is disabled');
   await wv.open(ASB_WV_ID, AI_STUDIO_URL, { visible: false, userAgentMode: 'chrome', idleTimeoutMs: 10 * 60 * 1000 });
   const loader = /^https?:\/\//i.test(coreCodeOrUrl)
     ? `if (!window.__ASB_CORE__) { fetch(${JSON.stringify(coreCodeOrUrl)}).then(r=>r.text()).then(c=>eval(c)); }`
@@ -95,8 +95,8 @@ export async function ensurePureLukerWvCore(coreCodeOrUrl = CORE_SCRIPT_DEFAULT_
 }
 
 export async function queryQuotaViaWv(timeoutMs = 15_000): Promise<ModelQuotaReport> {
-  const wv = (globalThis as any).__PURELUKER_WV__;
-  if (!wv?.isEnabled?.()) throw new Error('PureLuker Multi-WebView is disabled');
+  const wv = (globalThis as any).__HOST_BRIDGE__?.webview;
+  if (!wv?.isEnabled?.()) throw new Error('Host WebView capability is disabled');
   const id = createRequestId();
   return new Promise<ModelQuotaReport>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -176,7 +176,7 @@ export async function mountConnectorUi(): Promise<void> {
     <div class="asb-row">
       <select id="asb_channel" class="text_pole">
         <option value="auto" ${settings.preferredChannel === 'auto' ? 'selected' : ''}>自动探测通道</option>
-        <option value="pureluker-wv" ${settings.preferredChannel === 'pureluker-wv' ? 'selected' : ''}>PureLuker 多 WebView</option>
+        <option value="host-webview" ${settings.preferredChannel === 'host-webview' ? 'selected' : ''}>宿主多 WebView</option>
         <option value="browser-ext" ${settings.preferredChannel === 'browser-ext' ? 'selected' : ''}>真实浏览器跨标签页</option>
         <option value="http-relay" ${settings.preferredChannel === 'http-relay' ? 'selected' : ''}>本地/局域网 OpenAI 中继</option>
       </select>
@@ -267,7 +267,7 @@ const connectorApi = {
   cloudSync,
   detectBestChannel,
   probeChannel,
-  ensurePureLukerWvCore,
+  ensureHostWebViewCore,
   queryQuotaViaWv,
   syncModelsToTavernOpenAI,
   mountConnectorUi,

@@ -71,8 +71,8 @@ jobs:
           NOTES=$(cat <<EOF
           ## AIStudioBridge ${TAG}
 
-          > **重要提醒（PureLuker / PureTavern）**
-          > 配合 **PureLuker** 或 **PureTavern** 使用时，**必须运行在纯前端 + 真实浏览器中**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
+          > **重要提醒（web clients）**
+          > 配合 **any compatible web client** 或 **compatible web clients** 使用时，**必须运行在纯前端 + 真实浏览器中**（本地静态服 / Docker 静态版 / GitHub Pages / Cloudflare Pages）。
           > **桌面版（Tauri / Electron）与 Android APK 的 WebView 无法加载浏览器扩展，ASB 对桌面版和 APK 无效。**
 
           ### 安装产物

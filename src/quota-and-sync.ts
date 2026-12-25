@@ -33,7 +33,7 @@ export interface AsbCloudSyncConfig {
 
 export interface AsbSettings {
   connectorEnabled: boolean;
-  preferredChannel: 'auto' | 'pureluker-wv' | 'browser-ext' | 'http-relay';
+  preferredChannel: 'auto' | 'host-webview' | 'browser-ext' | 'http-relay';
   relayUrl: string;
   relayKey: string;
   autoSyncModels: boolean;
@@ -560,7 +560,7 @@ async function corsAwareFetch(
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<{ status: number; text: string }> {
   const g = globalThis as any;
-  const bridge = g.__TAVERN_CORS_BRIDGE__ || g.__PURELUKER_CORS_BRIDGE__;
+  const bridge = g.__HOST_BRIDGE__;
   if (bridge && typeof bridge.fetch === 'function') {
     const res = await bridge.fetch(url, init);
     let text = res.bodyText || '';

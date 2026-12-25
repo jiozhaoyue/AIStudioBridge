@@ -6,7 +6,7 @@ import { DEFAULT_BRIDGE_BASE_URL, generateBridgeKey } from '../src/protocol.js';
 
 function createFakeWindow(initialFetch: typeof fetch) {
   return {
-    location: { href: 'https://jiozhaoyue.github.io/PureLuker/' },
+    location: { href: 'https://client.example.com/' },
     fetch: initialFetch,
   } as unknown as Window & typeof globalThis;
 }

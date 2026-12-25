@@ -37,7 +37,7 @@ describe('AIStudioBridge cross-tab buses & esbuild outputs', () => {
     hostBus.startHost({
       async streamGenerate(_payload, { onDelta }) {
         onDelta('Hello ');
-        onDelta('PureLuker!');
+        onDelta('World!');
       },
     });
     const client = clientBus.createClient();
@@ -50,7 +50,7 @@ describe('AIStudioBridge cross-tab buses & esbuild outputs', () => {
       stream: false,
       messages: [{ role: 'user', content: 'hi' }],
     });
-    expect((await jsonRes.json()).choices[0].message.content).toBe('Hello PureLuker!');
+    expect((await jsonRes.json()).choices[0].message.content).toBe('Hello World!');
 
     const sseRes = await client.chatCompletions({
       model: 'gemini-2.5-pro',
@@ -59,7 +59,7 @@ describe('AIStudioBridge cross-tab buses & esbuild outputs', () => {
     });
     const sseText = await sseRes.text();
     expect(sseText).toContain('Hello ');
-    expect(sseText).toContain('PureLuker!');
+    expect(sseText).toContain('World!');
     expect(sseText).toContain('data: [DONE]');
   });
 
