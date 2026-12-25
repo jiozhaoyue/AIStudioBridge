@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * AIStudioBridge Local/LAN WS<->HTTP OpenAI Relay (zero external dependencies).
- * - HTTP OpenAI-compatible server: /health, /v1/models, /v1/quota, /v1/usage, /v1/chat/completions
- * - RFC6455 WebSocket server on /ws for desktop browser ASB (MV3/Userscript/Core) to serve mobile shells
+ * AIStudioBridge Local/LAN WS<->HTTP OpenAI Relay.
+ * - HTTP OpenAI-compatible server: /v1/health, /v1/models, /v1/quota, /v1/usage, /v1/chat/completions
+ * - WebSocket server on /ws (powered by `ws`) for desktop browser ASB to serve mobile shells
  * - Persistent JSON usage store on disk so browser/relay restarts never lose token or request counts
  */
 import http from 'node:http';
@@ -11,8 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-
-const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+import { WebSocket, WebSocketServer } from 'ws';
 
 function todayKey(now = Date.now()) {
   const d = new Date(now);
@@ -74,84 +73,6 @@ export class DiskUsageStore {
   }
 }
 
-function encodeWsFrame(text) {
-  const payload = Buffer.from(text, 'utf8');
-  const len = payload.length;
-  let header;
-  if (len < 126) {
-    header = Buffer.from([0x81, len]);
-  } else if (len < 65536) {
-    header = Buffer.alloc(4);
-    header[0] = 0x81;
-    header[1] = 126;
-    header.writeUInt16BE(len, 2);
-  } else {
-    header = Buffer.alloc(10);
-    header[0] = 0x81;
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(len), 2);
-  }
-  return Buffer.concat([header, payload]);
-}
-
-function parseWsFrames(buffer, fragState, onText, onClose, onPing) {
-  let offset = 0;
-  while (offset + 2 <= buffer.length) {
-    const b0 = buffer[offset];
-    const b1 = buffer[offset + 1];
-    const fin = (b0 & 0x80) !== 0;
-    const opcode = b0 & 0x0f;
-    const masked = (b1 & 0x80) !== 0;
-    let len = b1 & 0x7f;
-    let pos = offset + 2;
-    if (len === 126) {
-      if (pos + 2 > buffer.length) break;
-      len = buffer.readUInt16BE(pos);
-      pos += 2;
-    } else if (len === 127) {
-      if (pos + 8 > buffer.length) break;
-      len = Number(buffer.readBigUInt64BE(pos));
-      pos += 8;
-    }
-    const maskLen = masked ? 4 : 0;
-    if (pos + maskLen + len > buffer.length) break;
-    let payload = buffer.subarray(pos + maskLen, pos + maskLen + len);
-    if (masked) {
-      const mask = buffer.subarray(pos, pos + 4);
-      const unmasked = Buffer.alloc(len);
-      for (let i = 0; i < len; i++) unmasked[i] = payload[i] ^ mask[i & 3];
-      payload = unmasked;
-    }
-    offset = pos + maskLen + len;
-    if (opcode === 0x8) {
-      onClose();
-      return Buffer.alloc(0);
-    }
-    if (opcode === 0x9) {
-      onPing?.(payload);
-      continue;
-    }
-    if (opcode === 0xa) {
-      continue;
-    }
-    if (opcode === 0x1 || opcode === 0x0) {
-      if (opcode === 0x1) {
-        fragState.chunks = [payload];
-      } else if (fragState.chunks.length > 0) {
-        fragState.chunks.push(payload);
-      } else {
-        continue;
-      }
-      if (fin) {
-        const merged = Buffer.concat(fragState.chunks);
-        fragState.chunks = [];
-        onText(merged.toString('utf8'));
-      }
-    }
-  }
-  return buffer.subarray(offset);
-}
-
 export function createAsbRelayServer(options = {}) {
   const host = options.host || process.env.ASB_RELAY_HOST || '127.0.0.1';
   const port = options.port ?? Number(process.env.ASB_RELAY_PORT || 3899);
@@ -164,11 +85,12 @@ export function createAsbRelayServer(options = {}) {
   const usageStore = new DiskUsageStore(stateFile);
   const peers = new Set();
   const pending = new Map();
+  const wss = new WebSocketServer({ noServer: true });
 
   function getActivePeer() {
-    for (const sock of [...peers].reverse()) {
-      if (!sock.destroyed) return sock;
-      peers.delete(sock);
+    for (const ws of [...peers].reverse()) {
+      if (ws.readyState === WebSocket.OPEN) return ws;
+      peers.delete(ws);
     }
     return null;
   }
@@ -178,7 +100,7 @@ export function createAsbRelayServer(options = {}) {
     if (!target) {
       throw new Error('No AIStudioBridge browser peer connected on /ws');
     }
-    target.write(encodeWsFrame(JSON.stringify(msg)));
+    target.send(JSON.stringify(msg));
   }
 
   function rpcOnce(type, payload, timeoutMs = 30_000) {
@@ -397,7 +319,21 @@ export function createAsbRelayServer(options = {}) {
     res.end(JSON.stringify({ error: { message: 'Not Found' } }));
   });
 
-  server.on('upgrade', (req, socket) => {
+  wss.on('connection', (ws) => {
+    peers.add(ws);
+    ws.on('message', (data) => {
+      try {
+        const msg = JSON.parse(data.toString('utf8'));
+        const handler = pending.get(msg.id);
+        if (handler) handler.onMessage(msg);
+      } catch {}
+    });
+    ws.on('close', () => {
+      peers.delete(ws);
+    });
+  });
+
+  server.on('upgrade', (req, socket, head) => {
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (urlObj.pathname !== '/ws') {
       socket.destroy();
@@ -411,47 +347,8 @@ export function createAsbRelayServer(options = {}) {
         return;
       }
     }
-    const key = req.headers['sec-websocket-key'];
-    if (!key) {
-      socket.destroy();
-      return;
-    }
-    const accept = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
-    socket.write(
-      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
-    );
-
-    peers.add(socket);
-    let buf = Buffer.alloc(0);
-    const fragState = { chunks: [] };
-
-    socket.on('data', (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
-      buf = parseWsFrames(
-        buf,
-        fragState,
-        (text) => {
-          try {
-            const msg = JSON.parse(text);
-            const handler = pending.get(msg.id);
-            if (handler) handler.onMessage(msg);
-          } catch {}
-        },
-        () => {
-          peers.delete(socket);
-          socket.end();
-        },
-        (pingPayload) => {
-          if (!socket.destroyed) {
-            const len = Math.min(pingPayload.length, 125);
-            socket.write(Buffer.concat([Buffer.from([0x8a, len]), pingPayload.subarray(0, len)]));
-          }
-        },
-      );
-    });
-
-    socket.on('close', () => {
-      peers.delete(socket);
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
     });
   });
 
@@ -467,11 +364,11 @@ export function createAsbRelayServer(options = {}) {
       }),
     stop: () =>
       new Promise((resolve) => {
-        for (const sock of peers) {
-          if (!sock.destroyed) sock.destroy();
+        for (const ws of peers) {
+          try { ws.terminate(); } catch {}
         }
         peers.clear();
-        server.close(() => resolve());
+        wss.close(() => server.close(() => resolve()));
       }),
   };
 }
