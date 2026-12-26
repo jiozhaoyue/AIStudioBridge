@@ -191,7 +191,8 @@ export function createAsbRelayServer(options = {}) {
         res.end(JSON.stringify({ object: 'list', data: list }));
       } catch (err) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: err instanceof Error ? err.message : String(err) } }));
+        console.error('[asb-relay] LIST_MODELS failed:', err);
+        res.end(JSON.stringify({ error: { message: 'Failed to list models' } }));
       }
       return;
     }
@@ -203,7 +204,8 @@ export function createAsbRelayServer(options = {}) {
         res.end(JSON.stringify({ ...quota, relayUsage: usageStore.snapshot() }));
       } catch (err) {
         res.writeHead(503, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: err instanceof Error ? err.message : String(err) }, relayUsage: usageStore.snapshot() }));
+        console.error('[asb-relay] GET_QUOTA failed:', err);
+        res.end(JSON.stringify({ error: { message: 'Failed to fetch quota' }, relayUsage: usageStore.snapshot() }));
       }
       return;
     }
@@ -309,7 +311,8 @@ export function createAsbRelayServer(options = {}) {
         pending.delete(id);
         if (!res.headersSent) {
           res.writeHead(503, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: { message: err instanceof Error ? err.message : String(err) } }));
+          console.error('[asb-relay] REQUEST dispatch failed:', err);
+          res.end(JSON.stringify({ error: { message: 'Peer request dispatch failed' } }));
         }
       }
       return;

@@ -187,8 +187,9 @@ export function installHostWebViewFetchInterceptor(): void {
     try {
       await ensureHostWebViewCore();
     } catch (err) {
+      console.error('[tavern-connector] Host WebView core init failed:', err);
       return new Response(JSON.stringify({
-        error: { message: err instanceof Error ? err.message : String(err) },
+        error: { message: 'Host WebView core initialization failed' },
       }), { status: 502, headers: { 'Content-Type': 'application/json' } });
     }
     const reqId = createRequestId();

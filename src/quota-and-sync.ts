@@ -123,7 +123,11 @@ function createDeviceId(): string {
       return `dev_${globalThis.crypto.randomUUID().slice(0, 12)}`;
     }
   } catch {}
-  return `dev_${Math.random().toString(36).slice(2, 12)}`;
+  const bytes = new Uint8Array(6);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  }
+  return `dev_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function createEmptySnapshot(deviceId = createDeviceId()): AsbPersistentSnapshot {
@@ -516,11 +520,14 @@ export class AsbPersistentStore {
       if (entry.error) c.lastError = entry.error;
     };
 
-    const mCounter = (dev.byModel[model] ||= emptyCounter());
+    const isSafeObjKey = (k: string) => Boolean(k) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+    if (!isSafeObjKey(model) || !isSafeObjKey(dateKey)) return;
+
+    const mCounter = (Object.hasOwn(dev.byModel, model) ? dev.byModel[model] : (dev.byModel[model] = emptyCounter()));
     bump(mCounter);
 
-    const dayMap = (dev.byDateModel[dateKey] ||= {});
-    const dmCounter = (dayMap[model] ||= emptyCounter());
+    const dayMap = (Object.hasOwn(dev.byDateModel, dateKey) ? dev.byDateModel[dateKey] : (dev.byDateModel[dateKey] = Object.create(null)));
+    const dmCounter = (Object.hasOwn(dayMap, model) ? dayMap[model] : (dayMap[model] = emptyCounter()));
     bump(dmCounter);
 
     dev.updatedAt = now;
