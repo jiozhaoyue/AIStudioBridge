@@ -50,6 +50,13 @@ export class MV3BridgeHub {
     });
   }
 
+  getStatus(): { hostCount: number; activeRequests: number } {
+    return {
+      hostCount: this.hostPorts.size,
+      activeRequests: this.clientByRequestId.size,
+    };
+  }
+
   attachRuntime(runtime: RuntimeLike): void {
     runtime.onConnect.addListener((port) => {
       if (port.name === 'aistudio-host') {

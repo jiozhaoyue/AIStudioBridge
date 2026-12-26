@@ -105,6 +105,8 @@ describe('AIStudioBridge cross-tab buses & esbuild outputs', () => {
     expect(us).toContain('https://aistudio.google.com/*');
     expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'manifest.json'))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'background.js'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'popup.html'))).toBe(true);
+    expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'popup.js'))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'content-aistudio.js'))).toBe(true);
     expect(fs.existsSync(path.join(ROOT, 'dist', 'mv3', 'content-client.js'))).toBe(true);
     const proxy = fs.readFileSync(path.join(ROOT, 'dist', 'mv3', 'page-proxy.js'), 'utf8');

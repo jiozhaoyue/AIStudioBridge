@@ -13,7 +13,8 @@
     "https://alkalimakersuite-pa.clients6.google.com/*"
   ],
   "action": {
-    "default_title": "Open AI Studio (AIStudioBridge)"
+    "default_title": "AIStudioBridge",
+    "default_popup": "popup.html"
   },
   "background": {
     "service_worker": "background.js",
@@ -41,32 +42,32 @@
     },
     {
       "matches": [
-        "https://*.github.io/*",
-        "https://*.pages.dev/*",
-        "https://*.vercel.app/*",
-        "https://*.netlify.app/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*"
+        "https://*/*",
+        "http://*/*",
+        "file://*/*"
       ],
       "js": [
         "page-proxy.js"
       ],
       "world": "MAIN",
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "exclude_matches": [
+        "https://aistudio.google.com/*"
+      ]
     },
     {
       "matches": [
-        "https://*.github.io/*",
-        "https://*.pages.dev/*",
-        "https://*.vercel.app/*",
-        "https://*.netlify.app/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*"
+        "https://*/*",
+        "http://*/*",
+        "file://*/*"
       ],
       "js": [
         "content-client.js"
       ],
-      "run_at": "document_start"
+      "run_at": "document_start",
+      "exclude_matches": [
+        "https://aistudio.google.com/*"
+      ]
     }
   ],
   "browser_specific_settings": {

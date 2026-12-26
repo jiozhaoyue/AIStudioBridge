@@ -24,12 +24,9 @@ const userscriptBanner = `// ==UserScript==
 // @version      ${pkg.version}
 // @description  Zero-process cross-tab AI Studio quota relay for standard OpenAI/Anthropic/Gemini web clients
 // @match        https://aistudio.google.com/*
-// @match        https://*.github.io/*
-// @match        https://*.pages.dev/*
-// @match        https://*.vercel.app/*
-// @match        https://*.netlify.app/*
-// @match        http://localhost/*
-// @match        http://127.0.0.1/*
+// @match        https://*/*
+// @match        http://*/*
+// @match        file://*/*
 // @grant        unsafeWindow
 // @grant        GM_setValue
 // @grant        GM_getValue
@@ -100,6 +97,15 @@ await Promise.all([
     outfile: path.join(distMv3, 'content-client.js'),
   }),
   esbuild.build({
+    entryPoints: [path.join(ROOT, 'src', 'entries', 'mv3-popup.ts')],
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+    minify: true,
+    define: defineVersion,
+    outfile: path.join(distMv3, 'popup.js'),
+  }),
+  esbuild.build({
     entryPoints: [path.join(ROOT, 'src', 'entries', 'aistudio-core.ts')],
     bundle: true,
     format: 'iife',
@@ -148,18 +154,28 @@ fs.writeFileSync(
 
 fs.writeFileSync(
   path.join(distStExt, 'style.css'),
-  `.asb-connector-card { background: #16181f; color: #e5e7eb; border: 1px solid #2b3040; border-radius: 8px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
-.asb-header { display: flex; justify-content: space-between; align-items: center; }
-.asb-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.asb-row input, .asb-row select { flex: 1 1 130px; min-width: 0; }
-.asb-status { font-size: 11px; color: #93c5fd; }
-.asb-quota { font-size: 11px; color: #cbd5e1; line-height: 1.45; }
-.asb-sync-details summary { cursor: pointer; color: #a5b4fc; }
+  `.asb-connector-card { background: #0f141c; color: #e6edf3; border: 1px solid #2b3446; border-radius: 10px; padding: 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); }
+.asb-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #222a38; }
+.asb-title-wrap { display: flex; align-items: center; gap: 8px; }
+.asb-dot { width: 8px; height: 8px; border-radius: 50%; background: #8b949e; flex-shrink: 0; }
+.asb-dot.ok { background: #3fb950; box-shadow: 0 0 8px rgba(63, 185, 80, 0.6); }
+.asb-dot.err { background: #f85149; box-shadow: 0 0 8px rgba(248, 81, 73, 0.55); }
+.asb-badge { font-size: 11px; color: #93c5fd; background: #172033; border: 1px solid #2b3c5e; border-radius: 999px; padding: 1px 8px; }
+.asb-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; cursor: pointer; }
+.asb-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.asb-row input, .asb-row select { flex: 1 1 140px; min-width: 0; background: #161b22; color: #e6edf3; border: 1px solid #2b3446; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.asb-row button { background: #1f6feb; color: #ffffff; border: 1px solid #388bfd; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 500; cursor: pointer; }
+.asb-row button:hover { background: #388bfd; }
+.asb-status { font-size: 12px; color: #93c5fd; background: #161b22; border: 1px solid #222a38; border-radius: 6px; padding: 7px 9px; }
+.asb-quota { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #cbd5e1; line-height: 1.5; }
+.asb-sync-details { border-top: 1px solid #222a38; padding-top: 8px; }
+.asb-sync-details summary { cursor: pointer; color: #a5b4fc; font-weight: 500; margin-bottom: 6px; }
 `,
   'utf8',
 );
 
 fs.copyFileSync(path.join(ROOT, 'extension', 'manifest.json'), path.join(distMv3, 'manifest.json'));
+fs.copyFileSync(path.join(ROOT, 'extension', 'popup.html'), path.join(distMv3, 'popup.html'));
 
 console.log('[build] AIStudioBridge v' + pkg.version + ' build succeeded:');
 console.log(`  - Tampermonkey Userscript: ${path.join(distDir, 'AIStudioBridge.user.js')}`);

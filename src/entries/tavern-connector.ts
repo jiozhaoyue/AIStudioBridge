@@ -409,7 +409,7 @@ export async function mountConnectorUi(): Promise<void> {
   root.className = 'asb-connector-card';
   root.innerHTML = `
     <div class="asb-header">
-      <strong>AIStudioBridge 连接器</strong>
+      <div class="asb-title-wrap"><span id="asb_status_dot" class="asb-dot"></span><strong>AIStudioBridge</strong><span id="asb_channel_badge" class="asb-badge"></span></div>
       <label class="asb-toggle"><input id="asb_enabled" type="checkbox" ${settings.connectorEnabled ? 'checked' : ''} /> 启用</label>
     </div>
     <div class="asb-row">
