@@ -158,7 +158,7 @@ describe('AIStudioBridge live ListModels & passive WAA proof capture', () => {
     const engine = new AIStudioRpcEngine({
       fetchImpl: mockRpcFetch as unknown as typeof fetch,
       getCookie: () => '',
-      getApiKey: () => 'AIzaSyTestKey12345678901234567890123456',
+      getApiKey: () => 'test-mock-api-key-placeholder',
     });
     const deltas: string[] = [];
     await engine.streamGenerate(
