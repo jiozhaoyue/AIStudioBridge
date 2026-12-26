@@ -53,7 +53,8 @@
       "run_at": "document_start",
       "exclude_matches": [
         "https://aistudio.google.com/*"
-      ]
+      ],
+      "all_frames": true
     },
     {
       "matches": [
@@ -67,7 +68,8 @@
       "run_at": "document_start",
       "exclude_matches": [
         "https://aistudio.google.com/*"
-      ]
+      ],
+      "all_frames": true
     }
   ],
   "browser_specific_settings": {
