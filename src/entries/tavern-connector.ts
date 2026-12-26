@@ -41,6 +41,7 @@ export async function probeChannel(settings: AsbSettings): Promise<{
   ok: boolean;
   channel: ConnectorChannel;
   detail: string;
+  models?: string[];
   quota?: ModelQuotaReport;
 }> {
   const ch = detectBestChannel(settings.preferredChannel);
@@ -57,7 +58,8 @@ export async function probeChannel(settings: AsbSettings): Promise<{
       const res = await fetch(`${DEFAULT_BRIDGE_BASE_URL}/models`);
       if (res.ok) {
         const data = await res.json();
-        return { ok: true, channel: ch, detail: `浏览器跨标签页桥就绪 (${data?.data?.length || 0} 个可用模型)` };
+        const models = Array.isArray(data?.data) ? data.data.map((m: any) => String(m?.id || String())).filter(Boolean) : [];
+        return { ok: true, channel: ch, detail: "浏览器跨标签页桥就绪 (" + models.length + " 个可用模型)", models };
       }
     } catch {}
     return { ok: false, channel: ch, detail: '未检测到活动中的浏览器 ASB 扩展或油猴标签页' };
@@ -391,16 +393,27 @@ export function syncModelsToTavernOpenAI(models: string[], baseUrl: string, apiK
 
 const PANEL_ID = 'asb_tavern_connector_panel';
 
+const PANEL_STYLE_ID = "asb_tavern_connector_style";
+function ensureConnectorStyle(): void {
+  if (typeof document === "undefined" || document.getElementById(PANEL_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = PANEL_STYLE_ID;
+  style.textContent = "#asb_tavern_connector_panel.asb-connector-card { background:#161b22; color:#e6edf3; border:1px solid #2b3446; border-radius:10px; padding:12px 14px; margin:10px 0; font:13px/1.45 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; }\n#asb_tavern_connector_panel .asb-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:8px; }\n#asb_tavern_connector_panel .asb-title-wrap { display:flex; align-items:center; gap:8px; }\n#asb_tavern_connector_panel .asb-dot { width:9px; height:9px; border-radius:50%; background:#d29922; box-shadow:0 0 8px rgba(210,153,34,0.55); display:inline-block; flex-shrink:0; }\n#asb_tavern_connector_panel .asb-dot[data-state=ok] { background:#3fb950; box-shadow:0 0 8px rgba(63,185,80,0.6); }\n#asb_tavern_connector_panel .asb-dot[data-state=err] { background:#f85149; box-shadow:0 0 8px rgba(248,81,73,0.6); }\n#asb_tavern_connector_panel .asb-badge { font-size:11px; color:#a5d6ff; background:#0d1117; border:1px solid #2b3446; border-radius:999px; padding:1px 8px; }\n#asb_tavern_connector_panel .asb-toggle { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:#8b949e; cursor:pointer; }\n#asb_tavern_connector_panel .asb-row { display:flex; align-items:center; gap:8px; margin-top:8px; flex-wrap:wrap; }\n#asb_tavern_connector_panel .asb-row > input, #asb_tavern_connector_panel .asb-row > select { flex:1 1 140px; min-width:120px; background:#0d1117; color:#e6edf3; border:1px solid #2b3446; border-radius:6px; padding:6px 8px; font-size:12px; }\n#asb_tavern_connector_panel .asb-row > button { background:#1f6feb; color:#ffffff; border:1px solid #388bfd; border-radius:6px; padding:6px 10px; font-size:12px; cursor:pointer; white-space:nowrap; }\n#asb_tavern_connector_panel .asb-status { margin-top:8px; font-size:12px; color:#8b949e; }\n#asb_tavern_connector_panel .asb-status[data-state=ok] { color:#3fb950; }\n#asb_tavern_connector_panel .asb-status[data-state=err] { color:#f85149; }\n#asb_tavern_connector_panel .asb-quota { margin-top:6px; font-size:12px; color:#c9d1d9; display:flex; flex-direction:column; gap:3px; }\n#asb_tavern_connector_panel .asb-sync-details { margin-top:10px; padding-top:8px; border-top:1px solid #2b3446; }\n#asb_tavern_connector_panel .asb-sync-details summary { cursor:pointer; font-size:12px; color:#8b949e; }";
+  document.head.appendChild(style);
+}
+
 export async function mountConnectorUi(): Promise<void> {
   if (typeof document === 'undefined') return;
   if (document.getElementById(PANEL_ID)) return;
 
+  ensureConnectorStyle();
   await store.init();
   const settings = store.getSnapshot().settings;
 
   const container =
     document.getElementById('extensions_settings') ||
     document.getElementById('extensions_settings2') ||
+    document.getElementById('user-settings-block-content') ||
     document.body;
   if (!container) return;
 
@@ -468,22 +481,28 @@ export async function mountConnectorUi(): Promise<void> {
     },
   });
 
-  const statusEl = root.querySelector('#asb_status')!;
-  const quotaEl = root.querySelector('#asb_quota_box')!;
+  const statusEl = root.querySelector("#asb_status") as HTMLElement;
+  const quotaEl = root.querySelector("#asb_quota_box") as HTMLElement;
+  const dotEl = root.querySelector("#asb_status_dot") as HTMLElement;
+  const badgeEl = root.querySelector("#asb_channel_badge") as HTMLElement;
+  badgeEl.textContent = detectBestChannel(settings.preferredChannel);
 
-  root.querySelector('#asb_probe_btn')?.addEventListener('click', async () => {
+  root.querySelector("#asb_probe_btn")?.addEventListener("click", async () => {
     const saved = await store.updateSettings(readForm());
-    statusEl.textContent = '探活中…';
+    statusEl.dataset.state = "";
+    dotEl.dataset.state = "";
+    statusEl.textContent = "探活中…";
     const res = await probeChannel(saved);
-    statusEl.textContent = `[${res.channel}] ${res.detail}`;
+    badgeEl.textContent = res.channel;
+    dotEl.dataset.state = res.ok ? "ok" : "err";
+    statusEl.dataset.state = res.ok ? "ok" : "err";
+    statusEl.textContent = "[" + res.channel + "] " + res.detail;
     if (res.quota) {
-      const rows = res.quota.models
-        .map((m) => `<div>${m.id}: 今日 ${m.todayRequests}次/${m.todayTokens}tok · 累计 ${m.totalRequests}次/${m.totalTokens}tok</div>`)
-        .join('');
-      quotaEl.innerHTML = `<div>等级: ${res.quota.tierLabel} | 今日合计: ${res.quota.summary.todayRequests}次 / ${res.quota.summary.todayTokens}tok</div>${rows}`;
-      if (saved.autoSyncModels) {
-        syncModelsToTavernOpenAI(res.quota.models.map((m) => m.id), saved.relayUrl, saved.relayKey);
-      }
+      const rows = res.quota.models.map((m) => "<div>" + m.id + ": 今日 " + m.todayRequests + "次/" + m.todayTokens + "tok · 累计 " + m.totalRequests + "次/" + m.totalTokens + "tok</div>").join("");
+      quotaEl.innerHTML = "<div>等级: " + res.quota.tierLabel + " | 今日合计: " + res.quota.summary.todayRequests + "次 / " + res.quota.summary.todayTokens + "tok</div>" + rows;
+      if (saved.autoSyncModels) syncModelsToTavernOpenAI(res.quota.models.map((m) => m.id), saved.relayUrl, saved.relayKey);
+    } else if (res.ok && res.channel === "browser-ext" && saved.autoSyncModels) {
+      syncModelsToTavernOpenAI(res.models || [], DEFAULT_BRIDGE_BASE_URL, "asb-local");
     }
   });
 
