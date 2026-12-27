@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import './generate-docs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const distDir = path.join(ROOT, 'dist');
@@ -11,7 +10,12 @@ const distTh = path.join(distDir, 'tavern-helper');
 const distStExt = path.join(distDir, 'st-extension');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 const REPO_SLUG = process.env.GITHUB_REPOSITORY || 'jiozhaoyue/AIStudioBridge';
-const USERSCRIPT_RAW_URL = `https://github.com/${REPO_SLUG}/releases/latest/download/AIStudioBridge.user.js`;
+const RELEASE_CHANNEL = (process.env.ASB_RELEASE_CHANNEL || (String(pkg.version).includes('-') ? 'pre' : 'stable')).toLowerCase() === 'pre' ? 'pre' : 'stable';
+const RELEASE_BASE = RELEASE_CHANNEL === 'pre'
+  ? `https://github.com/${REPO_SLUG}/releases/download/pre`
+  : `https://github.com/${REPO_SLUG}/releases/latest/download`;
+const USERSCRIPT_RAW_URL = `${RELEASE_BASE}/AIStudioBridge.user.js`;
+const CONNECTOR_RAW_URL = `${RELEASE_BASE}/asb-connector.js`;
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(distMv3, { recursive: true });
@@ -120,6 +124,7 @@ await Promise.all([
     format: 'esm',
     target: 'es2022',
     define: defineVersion,
+    banner: { js: `// AIStudioBridge TavernHelper Connector v${pkg.version} (${RELEASE_CHANNEL})\n// Stable URL: ${CONNECTOR_RAW_URL}` },
     outfile: path.join(distTh, 'asb-connector.js'),
   }),
   esbuild.build({

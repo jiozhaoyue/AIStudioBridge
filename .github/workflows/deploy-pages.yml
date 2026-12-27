@@ -19,16 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          cache: 'npm'
-      - run: npm ci
-      - run: node scripts/generate-docs.mjs
+          node-version: '20'
+      - name: Install & Build VitePress Docs
+        working-directory: docs
+        run: |
+          npm install
+          npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: docs-site
+          path: docs/.vitepress/dist
 
   deploy-pages:
     needs: build-docs

@@ -10,6 +10,10 @@
 
 - **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/
 - **Releases**: https://github.com/jiozhaoyue/AIStudioBridge/releases
+- **稳定油猴脚本 URL（pre 滚动通道）**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/download/pre/AIStudioBridge.user.js`
+- **稳定酒馆助手连接器 URL（pre 滚动通道）**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/download/pre/asb-connector.js`
+- **正式版稳定油猴脚本 URL（latest 通道）**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/latest/download/AIStudioBridge.user.js`
+
 - **Release Rules**: [RELEASING.md](./RELEASING.md)
 
 ## 怎么用（标准 OpenAI `fetch` 零耦合对接）

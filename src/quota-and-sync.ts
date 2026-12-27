@@ -521,7 +521,7 @@ export class AsbPersistentStore {
     };
 
     const isSafeObjKey = (k: string) => Boolean(k) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
-    if (!isSafeObjKey(model) || !isSafeObjKey(dateKey)) return;
+    if (!isSafeObjKey(model) || !isSafeObjKey(dateKey)) return this.snapshot;
 
     const mCounter = (Object.hasOwn(dev.byModel, model) ? dev.byModel[model] : (dev.byModel[model] = emptyCounter()));
     bump(mCounter);

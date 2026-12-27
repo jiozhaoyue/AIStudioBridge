@@ -1,20 +1,27 @@
-name: Release (Stable & Prerelease)
+name: Release (Rolling Pre & Stable)
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.0 or v0.1.0-rc.1)'
-        required: true
+        description: 'Release tag (e.g. pre, v0.1.0, or v0.1.0-rc.1)'
+        required: false
+        default: 'pre'
         type: string
 
 permissions:
   contents: write
   id-token: write
   attestations: write
+
+concurrency:
+  group: asb-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -25,30 +32,51 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-      - name: Validate SemVer tag & version parity
+      - name: Resolve release channel & tag
         id: meta
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag || '' }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          TAG="$INPUT_TAG"
-          VER="${TAG#v}"
-          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Invalid SemVer tag: $TAG" >&2
-            exit 1
-          fi
           PKG_VER="$(node -p "require('./package.json').version")"
-          MAN_VER="$(node -p "require('./extension/manifest.json').version")"
-          BASE_VER="${VER%%-*}"
-          if [ "$VER" != "$PKG_VER" ] || [ "$BASE_VER" != "$MAN_VER" ]; then
-            echo "Version mismatch: tag=$VER package.json=$PKG_VER manifest.json=$MAN_VER" >&2
-            exit 1
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="pre"
           fi
-          PRE="false"
-          if [[ "$VER" == *-* ]]; then PRE="true"; fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "$TAG" = "pre" ] || [[ "$TAG" == *-* ]]; then
+            TARGET_TAG="pre"
+            CHANNEL="pre"
+            PRE="true"
+            TITLE="AIStudioBridge Pre-release (v${PKG_VER})"
+          else
+            VER="${TAG#v}"
+            if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid SemVer tag: $TAG" >&2
+              exit 1
+            fi
+            MAN_VER="$(node -p "require('./extension/manifest.json').version")"
+            if [ "$VER" != "$PKG_VER" ] || [ "$VER" != "$MAN_VER" ]; then
+              echo "Version mismatch: tag=$VER package.json=$PKG_VER manifest.json=$MAN_VER" >&2
+              exit 1
+            fi
+            TARGET_TAG="$TAG"
+            CHANNEL="stable"
+            PRE="false"
+            TITLE="AIStudioBridge ${TAG}"
+          fi
+          echo "tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
       - run: npm ci
-      - run: npm run verify
+      - name: Verify & build with channel-matched stable URLs
+        env:
+          ASB_RELEASE_CHANNEL: ${{ steps.meta.outputs.channel }}
+        run: npm run verify
       - name: Package MV3 & ST extension zips + generate SHA256SUMS.txt
         run: |
           (cd dist/mv3 && zip -rq ../AIStudioBridge-mv3.zip .)
@@ -67,28 +95,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
+          CHANNEL: ${{ steps.meta.outputs.channel }}
           PRE: ${{ steps.meta.outputs.prerelease }}
+          TITLE: ${{ steps.meta.outputs.title }}
         run: |
+          if [ "$CHANNEL" = "pre" ]; then
+            URL_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/pre"
+          else
+            URL_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download"
+          fi
           NOTES=$(cat <<EOF
-          ## AIStudioBridge ${TAG}
+          ## ${TITLE}
 
-          > **重要提醒**
-          > 配合任意纯前端 Web 客户端时，浏览器扩展/油猴脚本需在真实浏览器中运行；原生薄壳 App 请配合 `asb-aistudio-core.js`（中立 `window.__HOST_BRIDGE__.webview` 契约）与 `AIStudioBridge-st-extension.zip` 或局域网 `asb-relay.mjs`。
-
-          ### 安装产物
-          - **Tampermonkey / Violentmonkey**：\`AIStudioBridge.user.js\`
-          - **Chrome / Edge MV3 扩展**：\`AIStudioBridge-mv3.zip\`（解压后在开发者模式加载）
-          - **原生酒馆扩展连接器**：\`AIStudioBridge-st-extension.zip\`
-          - **MV3-free Core（多 WebView 注入）**：\`asb-aistudio-core.js\`
-          - **TavernHelper 连接器**：\`asb-connector.js\`
-          - **校验清单**：\`SHA256SUMS.txt\`（支持 \`sha256sum -c SHA256SUMS.txt\` 与 \`gh attestation verify <file> --repo jiozhaoyue/AIStudioBridge\`）
+          ### Always-Stable Script URLs (${CHANNEL})
+          - **Tampermonkey / Violentmonkey**: \`${URL_BASE}/AIStudioBridge.user.js\`
+          - **TavernHelper Connector**: \`${URL_BASE}/asb-connector.js\`
+          - **MV3 Extension**: \`${URL_BASE}/AIStudioBridge-mv3.zip\`
+          - **Native ST Extension**: \`${URL_BASE}/AIStudioBridge-st-extension.zip\`
+          - **MV3-free Core**: \`${URL_BASE}/asb-aistudio-core.js\`
+          - **Checksums**: \`SHA256SUMS.txt\`
           EOF
           )
           FLAGS=""
           if [ "$PRE" = "true" ]; then FLAGS="--prerelease"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/AIStudioBridge-st-extension.zip dist/asb-aistudio-core.js dist/tavern-helper/asb-connector.js dist/SHA256SUMS.txt --clobber
-            gh release edit "$TAG" $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
+            gh release edit "$TAG" --target "$GITHUB_SHA" $FLAGS --title "$TITLE" --notes "$NOTES"
           else
-            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/AIStudioBridge-st-extension.zip dist/asb-aistudio-core.js dist/tavern-helper/asb-connector.js dist/SHA256SUMS.txt $FLAGS --title "AIStudioBridge ${TAG}" --notes "$NOTES"
+            gh release create "$TAG" dist/AIStudioBridge.user.js dist/AIStudioBridge-mv3.zip dist/AIStudioBridge-st-extension.zip dist/asb-aistudio-core.js dist/tavern-helper/asb-connector.js dist/SHA256SUMS.txt --target "$GITHUB_SHA" $FLAGS --title "$TITLE" --notes "$NOTES"
           fi

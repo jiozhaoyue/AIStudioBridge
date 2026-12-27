@@ -9,8 +9,12 @@
 > **Important (Browser-Only Notice)**
 > To use AIStudioBridge with any pure-frontend OpenAI-compatible web client via MV3 extension or Tampermonkey, run the web app in a **real browser** (local static server, Single-File HTML over HTTP, Docker static edition, GitHub Pages, or Cloudflare Pages). Native WebViews without browser extension support should use the MV3-free core (`asb-aistudio-core.js`) via the neutral `window.__HOST_BRIDGE__.webview` contract or the LAN `asb-relay.mjs` relay.
 
-- **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/ ([中文文档站](https://jiozhaoyue.github.io/AIStudioBridge/index_cn.html))
+- **Docs Site**: https://jiozhaoyue.github.io/AIStudioBridge/ ([中文文档站](https://jiozhaoyue.github.io/AIStudioBridge/))
 - **Releases**: https://github.com/jiozhaoyue/AIStudioBridge/releases
+- **Stable Userscript URL (rolling `pre`)**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/download/pre/AIStudioBridge.user.js`
+- **Stable TavernHelper Connector URL (rolling `pre`)**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/download/pre/asb-connector.js`
+- **Formal Release Userscript URL (`latest`)**: `https://github.com/jiozhaoyue/AIStudioBridge/releases/latest/download/AIStudioBridge.user.js`
+
 - **Release Rules**: [RELEASING.md](./RELEASING.md) | [RELEASING_cn.md](./RELEASING_cn.md)
 
 ## Quick Start
